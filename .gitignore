@@ -1,0 +1,44 @@
+# Local secrets and environment files
+.env
+.env.*
+!.env.example
+
+# Python environments and caches
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*.pyd
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.tmp/
+
+# Coverage and build outputs
+.coverage
+.coverage.*
+htmlcov/
+build/
+dist/
+*.egg-info/
+
+# Runtime logs
+logs/*
+!logs/.gitkeep
+*.log
+
+# Runtime and generated data
+data/**/*.csv
+data/inbox/*
+!data/inbox/.gitkeep
+data/archive/*
+!data/archive/.gitkeep
+data/rejected/*
+!data/rejected/.gitkeep
+
+# IDE and operating-system files
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
