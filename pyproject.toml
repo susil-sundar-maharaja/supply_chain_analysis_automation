@@ -16,6 +16,8 @@ dependencies = [
     "SQLAlchemy",
     "psycopg[binary]",
     "python-dotenv",
+    "tenacity",
+    "watchdog",
 ]
 
 [project.optional-dependencies]

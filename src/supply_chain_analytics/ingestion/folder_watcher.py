@@ -1,0 +1,196 @@
+"""Long-running watched-folder adapter for the reusable ingestion service."""
+
+from __future__ import annotations
+
+import logging
+import os
+from pathlib import Path
+from queue import Full, Queue
+import signal
+from threading import Event, Lock, Thread
+from typing import Any
+
+from watchdog.events import FileSystemEvent, FileSystemEventHandler
+from watchdog.observers import Observer
+from watchdog.observers.api import BaseObserver
+from watchdog.observers.polling import PollingObserver
+
+from supply_chain_analytics.config.settings import Settings, get_settings
+from supply_chain_analytics.database.connection import create_database_engine
+from supply_chain_analytics.ingestion.errors import IngestionError
+from supply_chain_analytics.ingestion.repository import IngestionRepository
+from supply_chain_analytics.ingestion.service import IngestionService
+from supply_chain_analytics.utils.logging_config import configure_logging
+
+
+LOGGER = logging.getLogger(__name__)
+_STOP = object()
+
+
+class CandidateEventHandler(FileSystemEventHandler):
+    """Translate filesystem notifications into queue requests only."""
+
+    def __init__(self, enqueue: Any) -> None:
+        self.enqueue = enqueue
+
+    def on_created(self, event: FileSystemEvent) -> None:
+        if not event.is_directory:
+            self.enqueue(Path(event.src_path))
+
+    def on_modified(self, event: FileSystemEvent) -> None:
+        if not event.is_directory:
+            self.enqueue(Path(event.src_path))
+
+    def on_moved(self, event: FileSystemEvent) -> None:
+        if not event.is_directory:
+            self.enqueue(Path(event.dest_path))
+
+
+class FolderWatcher:
+    """Bounded, path-deduplicating, single-worker folder watcher."""
+
+    def __init__(
+        self,
+        settings: Settings,
+        service: IngestionService,
+        *,
+        observer: BaseObserver | None = None,
+        queue_size: int = 1024,
+    ) -> None:
+        self.settings = settings
+        self.service = service
+        self.observer = observer or create_observer(settings)
+        self.queue: Queue[Path | object] = Queue(maxsize=queue_size)
+        self._active_paths: set[str] = set()
+        self._active_lock = Lock()
+        self._worker = Thread(target=self._work, name="folder-ingestion", daemon=False)
+        self._started = False
+
+    def enqueue(self, path: Path) -> bool:
+        key = os.path.normcase(str(Path(path).resolve(strict=False)))
+        with self._active_lock:
+            if key in self._active_paths:
+                return False
+            self._active_paths.add(key)
+        try:
+            self.queue.put_nowait(Path(path))
+            return True
+        except Full:
+            with self._active_lock:
+                self._active_paths.discard(key)
+            LOGGER.error(
+                "stage=enqueue source=folder filename=%s outcome=failed "
+                "failure_code=QUEUE_FULL",
+                Path(path).name,
+                extra={"run_id": "-"},
+            )
+            return False
+
+    def start(self) -> None:
+        if self._started:
+            return
+        self.service.ensure_directories()
+        handler = CandidateEventHandler(self.enqueue)
+        self.observer.schedule(
+            handler, str(self.settings.input_folder), recursive=False
+        )
+        self._worker.start()
+        self.observer.start()
+        self._started = True
+
+        for candidate in self.service.recovery_candidates():
+            self.enqueue(candidate)
+        for candidate in self.settings.input_folder.iterdir():
+            if candidate.is_file() or candidate.is_symlink():
+                self.enqueue(candidate)
+
+    def stop(self) -> None:
+        if not self._started:
+            return
+        self.observer.stop()
+        self.observer.join()
+        self.queue.put(_STOP)
+        self._worker.join()
+        self._started = False
+
+    def _work(self) -> None:
+        while True:
+            item = self.queue.get()
+            try:
+                if item is _STOP:
+                    return
+                path = Path(item)
+                try:
+                    self.service.process(path)
+                except IngestionError as exc:
+                    LOGGER.error(
+                        "stage=processing source=folder filename=%s outcome=failed "
+                        "failure_code=%s message=%s",
+                        path.name,
+                        exc.code,
+                        exc.safe_message,
+                        extra={"run_id": "-"},
+                    )
+                except Exception:
+                    LOGGER.error(
+                        "stage=processing source=folder filename=%s outcome=failed "
+                        "failure_code=UNEXPECTED_ERROR",
+                        path.name,
+                        extra={"run_id": "-"},
+                    )
+            finally:
+                if item is not _STOP:
+                    key = os.path.normcase(
+                        str(Path(item).resolve(strict=False))
+                    )
+                    with self._active_lock:
+                        self._active_paths.discard(key)
+                self.queue.task_done()
+
+
+def create_observer(settings: Settings) -> BaseObserver:
+    if settings.folder_watcher_use_polling:
+        return PollingObserver(
+            timeout=settings.folder_watcher_poll_interval_seconds
+        )
+    return Observer()
+
+
+def main() -> int:
+    settings = get_settings()
+    configure_logging(settings)
+    engine = create_database_engine(settings)
+    watcher = FolderWatcher(
+        settings,
+        IngestionService(settings, IngestionRepository(engine)),
+    )
+    stop_requested = Event()
+
+    def request_stop(_signum: int, _frame: Any) -> None:
+        stop_requested.set()
+
+    signal.signal(signal.SIGINT, request_stop)
+    if hasattr(signal, "SIGTERM"):
+        signal.signal(signal.SIGTERM, request_stop)
+    try:
+        watcher.start()
+        LOGGER.info(
+            "stage=watcher source=folder outcome=started",
+            extra={"run_id": "-"},
+        )
+        while not stop_requested.wait(0.5):
+            pass
+    except KeyboardInterrupt:
+        pass
+    finally:
+        watcher.stop()
+        engine.dispose()
+        LOGGER.info(
+            "stage=watcher source=folder outcome=stopped",
+            extra={"run_id": "-"},
+        )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -6,7 +6,7 @@ from functools import lru_cache
 import logging
 from pathlib import Path
 
-from pydantic import Field, SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -40,6 +40,24 @@ class Settings(BaseSettings):
         default=Path("data/rejected"), validation_alias="REJECTED_FOLDER"
     )
     log_folder: Path = Field(default=Path("logs"), validation_alias="LOG_FOLDER")
+    max_input_file_size_bytes: int = Field(
+        default=524_288_000, gt=0, validation_alias="MAX_INPUT_FILE_SIZE_BYTES"
+    )
+    file_stability_interval_seconds: float = Field(
+        default=2.0, gt=0, validation_alias="FILE_STABILITY_INTERVAL_SECONDS"
+    )
+    file_stability_required_checks: int = Field(
+        default=3, ge=2, validation_alias="FILE_STABILITY_REQUIRED_CHECKS"
+    )
+    file_stability_timeout_seconds: float = Field(
+        default=300.0, gt=0, validation_alias="FILE_STABILITY_TIMEOUT_SECONDS"
+    )
+    folder_watcher_use_polling: bool = Field(
+        default=False, validation_alias="FOLDER_WATCHER_USE_POLLING"
+    )
+    folder_watcher_poll_interval_seconds: float = Field(
+        default=2.0, gt=0, validation_alias="FOLDER_WATCHER_POLL_INTERVAL_SECONDS"
+    )
 
     @field_validator("log_level")
     @classmethod
@@ -57,6 +75,31 @@ class Settings(BaseSettings):
         if value.is_absolute():
             return value.resolve()
         return (PROJECT_ROOT / value).resolve()
+
+    @model_validator(mode="after")
+    def validate_ingestion_folders_and_timing(self) -> "Settings":
+        folders = {
+            "INPUT_FOLDER": self.input_folder,
+            "ARCHIVE_FOLDER": self.archive_folder,
+            "REJECTED_FOLDER": self.rejected_folder,
+        }
+        items = list(folders.items())
+        for index, (left_name, left_path) in enumerate(items):
+            for right_name, right_path in items[index + 1 :]:
+                if left_path == right_path or left_path.is_relative_to(
+                    right_path
+                ) or right_path.is_relative_to(left_path):
+                    raise ValueError(
+                        f"{left_name} and {right_name} must be distinct, non-nested paths"
+                    )
+        minimum_window = self.file_stability_interval_seconds * (
+            self.file_stability_required_checks - 1
+        )
+        if self.file_stability_timeout_seconds < minimum_window:
+            raise ValueError(
+                "FILE_STABILITY_TIMEOUT_SECONDS is too short for the configured checks"
+            )
+        return self
 
     def require_database_url(self) -> str:
         """Return the configured URL without exposing it in object representations."""

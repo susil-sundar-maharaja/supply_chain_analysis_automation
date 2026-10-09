@@ -1,0 +1,117 @@
+from __future__ import annotations
+
+from pathlib import Path
+from threading import Event
+from typing import Any
+
+from watchdog.events import FileCreatedEvent, FileModifiedEvent, FileMovedEvent
+from watchdog.observers.polling import PollingObserver
+from watchdog.observers.read_directory_changes import WindowsApiObserver
+
+from supply_chain_analytics.config.settings import Settings
+from supply_chain_analytics.ingestion.folder_watcher import (
+    CandidateEventHandler,
+    FolderWatcher,
+    create_observer,
+)
+
+
+class FakeObserver:
+    def __init__(self) -> None:
+        self.scheduled: tuple[Any, str, bool] | None = None
+        self.started = False
+        self.stopped = False
+        self.joined = False
+
+    def schedule(self, handler: Any, path: str, recursive: bool) -> None:
+        self.scheduled = (handler, path, recursive)
+
+    def start(self) -> None:
+        self.started = True
+
+    def stop(self) -> None:
+        self.stopped = True
+
+    def join(self) -> None:
+        self.joined = True
+
+
+class FakeService:
+    def __init__(self, settings: Settings) -> None:
+        self.settings = settings
+        self.processed: list[Path] = []
+        self.processed_event = Event()
+
+    def ensure_directories(self) -> None:
+        self.settings.input_folder.mkdir(parents=True, exist_ok=True)
+
+    def recovery_candidates(self) -> list[Path]:
+        return []
+
+    def process(self, path: Path) -> None:
+        self.processed.append(path)
+        self.processed_event.set()
+
+
+def settings_for(tmp_path: Path, *, polling: bool = False) -> Settings:
+    return Settings(
+        _env_file=None,
+        input_folder=tmp_path / "inbox",
+        archive_folder=tmp_path / "archive",
+        rejected_folder=tmp_path / "rejected",
+        log_folder=tmp_path / "logs",
+        folder_watcher_use_polling=polling,
+    )
+
+
+def test_handler_only_enqueues_created_modified_and_moved(tmp_path: Path) -> None:
+    seen: list[Path] = []
+    handler = CandidateEventHandler(seen.append)
+    handler.on_created(FileCreatedEvent(str(tmp_path / "one.csv")))
+    handler.on_modified(FileModifiedEvent(str(tmp_path / "two.csv")))
+    handler.on_moved(
+        FileMovedEvent(str(tmp_path / "old.tmp"), str(tmp_path / "three.csv"))
+    )
+    assert [path.name for path in seen] == ["one.csv", "two.csv", "three.csv"]
+
+
+def test_repeated_events_are_deduplicated_while_queued(tmp_path: Path) -> None:
+    settings = settings_for(tmp_path)
+    service = FakeService(settings)
+    watcher = FolderWatcher(settings, service, observer=FakeObserver())
+    candidate = settings.input_folder / "orders.csv"
+    assert watcher.enqueue(candidate)
+    assert not watcher.enqueue(candidate)
+
+
+def test_startup_scan_uses_same_queue_and_clean_stop(tmp_path: Path) -> None:
+    settings = settings_for(tmp_path)
+    settings.input_folder.mkdir()
+    candidate = settings.input_folder / "existing.csv"
+    candidate.write_text("a,b\n", encoding="utf-8")
+    service = FakeService(settings)
+    observer = FakeObserver()
+    watcher = FolderWatcher(settings, service, observer=observer)
+    watcher.start()
+    assert service.processed_event.wait(2)
+    watcher.stop()
+    assert service.processed == [candidate]
+    assert observer.scheduled is not None and observer.scheduled[2] is False
+    assert observer.started and observer.stopped and observer.joined
+    assert not watcher._worker.is_alive()
+
+
+def test_polling_observer_selection(tmp_path: Path) -> None:
+    observer = create_observer(settings_for(tmp_path, polling=True))
+    try:
+        assert isinstance(observer, PollingObserver)
+    finally:
+        observer.stop()
+
+
+def test_native_windows_observer_is_default(tmp_path: Path) -> None:
+    observer = create_observer(settings_for(tmp_path))
+    try:
+        assert isinstance(observer, WindowsApiObserver)
+    finally:
+        observer.stop()

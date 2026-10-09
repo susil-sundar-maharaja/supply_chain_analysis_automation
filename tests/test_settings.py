@@ -23,6 +23,12 @@ SETTING_NAMES = (
     "ARCHIVE_FOLDER",
     "REJECTED_FOLDER",
     "LOG_FOLDER",
+    "MAX_INPUT_FILE_SIZE_BYTES",
+    "FILE_STABILITY_INTERVAL_SECONDS",
+    "FILE_STABILITY_REQUIRED_CHECKS",
+    "FILE_STABILITY_TIMEOUT_SECONDS",
+    "FOLDER_WATCHER_USE_POLLING",
+    "FOLDER_WATCHER_POLL_INTERVAL_SECONDS",
 )
 
 
@@ -41,6 +47,35 @@ def test_defaults_and_project_relative_paths(monkeypatch: pytest.MonkeyPatch) ->
     assert settings.archive_folder == (PROJECT_ROOT / "data/archive").resolve()
     assert settings.rejected_folder == (PROJECT_ROOT / "data/rejected").resolve()
     assert settings.log_folder == (PROJECT_ROOT / "logs").resolve()
+    assert settings.max_input_file_size_bytes == 524_288_000
+    assert settings.file_stability_interval_seconds == 2
+    assert settings.file_stability_required_checks == 3
+    assert settings.file_stability_timeout_seconds == 300
+    assert not settings.folder_watcher_use_polling
+    assert settings.folder_watcher_poll_interval_seconds == 2
+
+
+def test_ingestion_folders_must_be_distinct_and_non_nested(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="distinct, non-nested"):
+        Settings(
+            _env_file=None,
+            input_folder=tmp_path / "data",
+            archive_folder=tmp_path / "data/archive",
+            rejected_folder=tmp_path / "rejected",
+        )
+
+
+def test_stability_timeout_must_allow_configured_checks(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="too short"):
+        Settings(
+            _env_file=None,
+            input_folder=tmp_path / "inbox",
+            archive_folder=tmp_path / "archive",
+            rejected_folder=tmp_path / "rejected",
+            file_stability_interval_seconds=2,
+            file_stability_required_checks=3,
+            file_stability_timeout_seconds=3,
+        )
 
 
 def test_environment_overrides_defaults(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

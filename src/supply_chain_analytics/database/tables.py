@@ -76,7 +76,7 @@ ingestion_runs = Table(
         "file_id",
         UUID(as_uuid=True),
         ForeignKey("ops.ingestion_files.file_id"),
-        nullable=False,
+        nullable=True,
     ),
     Column(
         "replay_of_run_id",

@@ -1,2 +1,1 @@
-"""Ingestion package placeholder for a later milestone."""
-
+"""File-level ingestion services and source adapters."""

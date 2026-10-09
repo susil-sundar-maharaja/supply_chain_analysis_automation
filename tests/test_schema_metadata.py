@@ -95,6 +95,10 @@ def test_required_unique_and_check_constraints_are_present() -> None:
     assert "ck_production_records_defective_not_above_actual" in check_names
 
 
+def test_ingestion_run_file_id_is_nullable_for_prearchive_failures() -> None:
+    assert tables.ingestion_runs.c.file_id.nullable
+
+
 def test_required_indexes_and_no_excluded_fields() -> None:
     index_names = {
         index.name for table in metadata.tables.values() for index in table.indexes
