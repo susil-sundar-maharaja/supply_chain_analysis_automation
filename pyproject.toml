@@ -9,6 +9,7 @@ description = "Foundation for zero-touch B2B manufacturing supply-chain analytic
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "alembic",
     "numpy",
     "pandas",
     "pydantic-settings",
@@ -29,4 +30,3 @@ where = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra"
-

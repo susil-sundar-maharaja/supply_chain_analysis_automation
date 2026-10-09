@@ -1,12 +1,19 @@
 # Supply Chain Analysis Automation
 
-Foundation for a zero-touch B2B manufacturing supply-chain analytics system. The final system will accept CSV files from Gmail or a monitored folder, validate and load them into PostgreSQL, calculate KPIs, serve a Streamlit dashboard, and generate optional Groq insights.
+Foundation and relational schema for a zero-touch B2B manufacturing supply-chain analytics system. The final system will accept CSV files from Gmail or a monitored folder, validate and load them into PostgreSQL, calculate KPIs, serve a Streamlit dashboard, and generate optional Groq insights.
 
 ## Current status
 
-M1 implements foundation only: packaging, configuration, logging, PostgreSQL connectivity, and offline tests. It does not implement ingestion, ETL, schemas, KPIs, dashboards, Gmail, or AI.
+M2 implements the PostgreSQL schema and Alembic migration foundation. It does not implement ingestion, ETL, data loading, KPIs, dashboards, Gmail, or AI.
 
-The project workflow calls this milestone M1. It corresponds to PRD M0; later workflow milestones are numbered one higher than their PRD equivalents.
+The project workflow calls this milestone M2. It corresponds to PRD M1; workflow milestones are numbered one higher than their PRD equivalents.
+
+## Database schemas
+
+- `ops`: immutable file identity, ingestion runs, quarantine records, and data-quality events.
+- `analytics`: customer/product/supply masters plus order, production, inventory-fulfillment, and shipment records.
+
+Application objects are schema-qualified and do not depend on PostgreSQL `search_path`. Alembic keeps its version table in `public`.
 
 ## Requirements
 
@@ -47,6 +54,22 @@ Run the PostgreSQL `SELECT 1` smoke test after configuring `DATABASE_URL`:
 
 The smoke test returns exit code `2` when `DATABASE_URL` is missing, `1` when the connection or query fails, and `0` only after `SELECT 1` succeeds.
 
+Apply or inspect migrations with the project virtual environment:
+
+```powershell
+.\.venv\Scripts\python.exe -m alembic upgrade head
+.\.venv\Scripts\python.exe -m alembic current
+.\.venv\Scripts\python.exe -m alembic downgrade base
+```
+
+Run the full unit and PostgreSQL integration suite against an upgraded local database:
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest --basetemp .tmp\pytest
+```
+
+Downgrade removes only M2-owned `ops` and `analytics` objects. No sample CSV data is seeded by migrations.
+
 ## Structure
 
 ```text
@@ -60,5 +83,4 @@ data/sample/                 Local synthetic datasets, ignored by Git
 logs/                        Local application logs, ignored by Git
 ```
 
-Future milestones add database schemas, ingestion, ETL/data quality, bulk loading, KPIs, Streamlit, Groq insights, and end-to-end orchestration in that order.
-
+Future milestones add ingestion, ETL/data quality, bulk loading, KPIs, Streamlit, Groq insights, and end-to-end orchestration in that order.
