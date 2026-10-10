@@ -1,27 +1,44 @@
 # Supply Chain Analysis Automation
 
-Folder-ingestion foundation for a zero-touch B2B manufacturing supply-chain analytics system. The final system will accept CSV files from Gmail or a monitored folder, validate and load them into PostgreSQL, calculate KPIs, serve a Streamlit dashboard, and generate optional Groq insights.
+Folder-only, zero-touch B2B manufacturing analytics automation. A user drops a CSV into `data/inbox/`; the system detects and stabilizes it, validates file-level requirements, calculates SHA-256, prevents duplicate ingestion, archives the immutable source, and registers an ingestion run for downstream processing.
 
-## Current status
+The canonical product and implementation specification is [B2B_Manufacturing_Supply_Chain_Automation_PRD.md](B2B_Manufacturing_Supply_Chain_Automation_PRD.md). It defines the final ten-milestone roadmap.
 
-M3 implements monitored-folder detection, stable-file checks, SHA-256 idempotency, raw-file archive/rejection, recovery, and ingestion-run registration. It does not parse business columns or implement ETL, analytics loading, KPIs, dashboards, Gmail, or AI.
+## Documentation
 
-The project workflow calls this milestone M3. It corresponds to PRD M2; workflow milestones are numbered one higher than their PRD equivalents.
+- [Product Requirements](B2B_Manufacturing_Supply_Chain_Automation_PRD.md)
+- [Architecture](ARCHITECTURE.md)
+- [Engineering Rules](RULES.md)
+- [Dashboard Design System](DESIGN.md)
+- [Agent Operating Contract](AGENTS.md)
+- [Milestone History](MILESTONES.md)
 
-## Database schemas
+## Current Status
 
-- `ops`: immutable file identity, ingestion runs, quarantine records, and data-quality events.
-- `analytics`: customer/product/supply masters plus order, production, inventory-fulfillment, and shipment records.
+- M1 - Project Foundation: complete.
+- M2 - Database Schema: complete.
+- M3 - Folder Ingestion: complete.
+- M4 - ETL and Data Quality: next; not started.
 
-Application objects are schema-qualified and do not depend on PostgreSQL `search_path`. Alembic keeps its version table in `public`.
+M3 implements monitored-folder detection, startup scanning, stable-file checks, SHA-256 idempotency, immutable raw-file archive, rejection/recovery, and ingestion-run registration. It does not parse business columns, run ETL, load analytical records, calculate KPIs, serve a dashboard, or call AI services.
 
-## Requirements
+## Architecture
 
-- Windows PowerShell
-- Python 3.12 through the Windows `py` launcher
-- PostgreSQL only when running the optional live connection smoke test
+```text
+data/inbox
+  -> Folder Watcher
+  -> Stable-file and file-level validation
+  -> SHA-256 and idempotency
+  -> Immutable raw archive
+  -> Ingestion run registration
+  -> future ETL / DQ / PostgreSQL / KPI / dashboard / AI stages
+```
+
+PostgreSQL uses the `ops` schema for ingestion and data-quality traceability and the `analytics` schema for normalized manufacturing supply-chain records. Application objects are schema-qualified; Alembic keeps its version table in `public`.
 
 ## Setup
+
+Requirements are Windows PowerShell, Python 3.12, and PostgreSQL for database-backed checks.
 
 ```powershell
 py -m venv .venv
@@ -30,67 +47,38 @@ py -m venv .venv
 Copy-Item .env.example .env
 ```
 
-Edit `.env` locally. Never commit it. `DATABASE_URL` is optional for configuration loading but required for database operations. A psycopg URL can use this form:
+Edit `.env` locally and never commit it. `DATABASE_URL` is optional for settings loading but required for database operations. Relative data paths resolve from the project root.
 
-```text
-postgresql+psycopg://user:password@localhost:5432/database_name
-```
+## Folder Ingestion
 
-Relative folder settings are resolved from the project root. M3 also supports `MAX_INPUT_FILE_SIZE_BYTES`, `FILE_STABILITY_INTERVAL_SECONDS`, `FILE_STABILITY_REQUIRED_CHECKS`, `FILE_STABILITY_TIMEOUT_SECONDS`, `FOLDER_WATCHER_USE_POLLING`, and `FOLDER_WATCHER_POLL_INTERVAL_SECONDS`. Inbox, archive, and rejected paths must be distinct and non-nested.
-
-## Folder ingestion
-
-Start the long-running watcher after configuring PostgreSQL:
+Start the watcher after configuring PostgreSQL:
 
 ```powershell
 .\.venv\Scripts\python.exe -m supply_chain_analytics.ingestion.folder_watcher
 ```
 
-Place a CSV directly in `data/inbox`. A stable, valid file is archived under `data/archive/YYYY/MM` using its full SHA-256 and registered as `RECEIVED`. Later receipts with identical contents are registered as `DUPLICATE` without a second archive or downstream handoff. File-level invalid inputs move to `data/rejected` with a JSON reason sidecar; recoverable technical failures remain in the inbox for restart recovery.
+Place one CSV directly in `data/inbox/`. A stable valid file is archived under `data/archive/YYYY/MM` and registered as `RECEIVED`. Identical later content is registered as `DUPLICATE` without a second canonical archive. Invalid file-level input moves to `data/rejected/` with a reason sidecar; recoverable technical failures remain available for restart recovery.
 
 ## Verification
 
-Run offline tests:
+PostgreSQL-backed integration tests, the Alembic check, and the database smoke test require a running and correctly configured local PostgreSQL instance. `pip check` and database-independent unit tests do not require PostgreSQL.
 
 ```powershell
 .\.venv\Scripts\python.exe -m pytest
-```
-
-Run the PostgreSQL `SELECT 1` smoke test after configuring `DATABASE_URL`:
-
-```powershell
+.\.venv\Scripts\python.exe -m alembic check
 .\.venv\Scripts\python.exe -m supply_chain_analytics.database.smoke_test
+.\.venv\Scripts\python.exe -m pip check
 ```
 
-The smoke test returns exit code `2` when `DATABASE_URL` is missing, `1` when the connection or query fails, and `0` only after `SELECT 1` succeeds.
-
-Apply or inspect migrations with the project virtual environment:
-
-```powershell
-.\.venv\Scripts\python.exe -m alembic upgrade head
-.\.venv\Scripts\python.exe -m alembic current
-.\.venv\Scripts\python.exe -m alembic downgrade base
-```
-
-Run the full unit and PostgreSQL integration suite against an upgraded local database:
-
-```powershell
-.\.venv\Scripts\python.exe -m pytest --basetemp .tmp\pytest
-```
-
-Downgrade removes only M2-owned `ops` and `analytics` objects. No sample CSV data is seeded by migrations.
-
-## Structure
+## Repository Structure
 
 ```text
-src/supply_chain_analytics/  Application package
-tests/                       Offline and PostgreSQL tests
-scripts/                     Synthetic dataset generator
-data/inbox/                  Watched-folder input placeholder
-data/archive/                Accepted raw-file archive placeholder
-data/rejected/               Rejected-file placeholder
-data/sample/                 Local synthetic datasets, ignored by Git
-logs/                        Local application logs, ignored by Git
+src/supply_chain_analytics/  application package
+tests/                       unit and PostgreSQL integration tests
+scripts/                     synthetic dataset generator
+data/inbox/                  monitored input
+data/archive/                immutable accepted raw files
+data/rejected/               rejected files and reason sidecars
+data/sample/                 local synthetic dataset and test oracle
+logs/                        local application logs
 ```
-
-Future milestones add Gmail intake, ETL/data quality, bulk loading, KPIs, Streamlit, Groq insights, and end-to-end orchestration in that order. M3 never parses or loads business rows.

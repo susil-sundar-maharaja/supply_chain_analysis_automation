@@ -1,0 +1,295 @@
+# Project Milestones
+
+## Purpose
+
+This file records verified historical implementation progress, milestone baselines, verification results, and major durable architecture decisions. It provides historical context only.
+
+Current source code, current migrations, and the canonical project specifications take precedence if the implementation evolves. Requirements, architecture, engineering policy, and agent workflow remain in the following documents and are not duplicated here:
+
+- [B2B Manufacturing Supply Chain Automation PRD](B2B_Manufacturing_Supply_Chain_Automation_PRD.md)
+- [Architecture](ARCHITECTURE.md)
+- [Engineering Rules](RULES.md)
+- [Agent Operating Contract](AGENTS.md)
+
+## Current Status
+
+| Milestone | Status |
+|---|---|
+| M1 — Project Foundation | COMPLETE |
+| M2 — Database Schema | COMPLETE |
+| M3 — Folder Ingestion | COMPLETE |
+| M4 — ETL & Data Quality | NOT STARTED |
+| M5 — PostgreSQL Data Loading | NOT STARTED |
+| M6 — KPI Engine | NOT STARTED |
+| M7 — Streamlit Dashboard | NOT STARTED |
+| M8 — AI Insights | NOT STARTED |
+| M9 — End-to-End Automation | NOT STARTED |
+| M10 — Hardening & Interview Demo | NOT STARTED |
+
+**Current next milestone:** M4 — ETL & Data Quality.
+
+## M1 — Project Foundation
+
+### Status and Commit
+
+- **Status:** COMPLETE
+- **Commit:** `918891bbbacefab35e5cd5de518989ebdfd796f3`
+- **Commit message:** `M1: project foundation`
+
+### Objective
+
+Establish the independent repository and technical foundation required for later milestones.
+
+### Implemented
+
+- Independent Git repository and Python 3.12 project environment.
+- Project `.venv` workflow, `pyproject.toml`, and dependency foundation.
+- Typed, environment-variable configuration using `pydantic-settings`.
+- Secret-protected `DATABASE_URL` and project-relative paths.
+- Structured logging with rotation and credential redaction.
+- Lazy SQLAlchemy PostgreSQL engine with psycopg support and managed connections.
+- PostgreSQL `SELECT 1` smoke test and M1 unit tests.
+
+No application schema or migration functionality existed at this milestone.
+
+### Verification
+
+Historical verified results:
+
+- 12 tests passed.
+- PostgreSQL `SELECT 1` passed.
+- `pip check` was clean.
+
+These are historical milestone results and were not rerun during creation of this document.
+
+### Important Decisions
+
+- The project owns an independent Git repository.
+- Secrets remain outside source control.
+- Application configuration is typed.
+- PostgreSQL connection creation is lazy and reusable.
+- Logging must redact sensitive values.
+
+### Boundary After Completion
+
+M1 did not implement the database application schema, ingestion, ETL or data quality, analytical data loading, KPIs, dashboard, or AI.
+
+## M2 — Database Schema
+
+### Status and Commit
+
+- **Status:** COMPLETE
+- **Commit:** `a5399abd68e8c46651e19ef2a9a7feaa8163c2ca`
+- **Commit message:** `M2: database schema and migrations`
+
+### Objective
+
+Create the normalized PostgreSQL relational foundation and version-controlled migration system.
+
+### Implemented
+
+M2 introduced SQLAlchemy Core metadata, the Alembic migration foundation, and schema-qualified application tables in `ops` and `analytics`.
+
+Operational tables:
+
+- `ingestion_files`
+- `ingestion_runs`
+- `data_quality_events`
+- `quarantined_records`
+
+Master tables:
+
+- `customers`
+- `products`
+- `suppliers`
+- `plants`
+- `warehouses`
+- `carriers`
+- `vehicles`
+
+Transactional tables:
+
+- `orders`
+- `order_lines`
+- `production_records`
+- `inventory_fulfillment`
+- `shipments`
+
+The milestone created 16 application tables with explicit primary and foreign keys, unique constraints, business-integrity check constraints, indexes, and migration/integration tests.
+
+The initial M2 Alembic revision is `537b44e1f4d2`.
+
+### Verification
+
+Historical verified results:
+
+- 35 tests passed.
+- Alembic upgrade passed.
+- Alembic downgrade passed.
+- Clean re-upgrade passed.
+- `alembic check` was clean.
+- PostgreSQL `SELECT 1` passed.
+- `pip check` was clean.
+- Application tables contained no business or sample data.
+
+### Important Decisions
+
+- `ops` owns ingestion, data-quality, and quarantine history.
+- `analytics` owns normalized business data.
+- PostgreSQL is authoritative for cleaned relational records.
+- Schema changes are controlled through Alembic.
+- Raw CSV contents are not stored as business JSON blobs.
+- Run-level traceability is part of the schema.
+
+### Boundary After Completion
+
+M2 did not implement file ingestion or business-data loading.
+
+M3 later introduced a small migration changing `ops.ingestion_runs.file_id` from required to nullable so failed or rejected receipts can be represented honestly before a canonical archived file exists.
+
+## M3 — Folder Ingestion
+
+### Status and Commit
+
+- **Status:** COMPLETE
+- **Commit:** `b7c260de0a4f2bb26d54581c62c69d7397bad34b`
+- **Commit message:** `M3: folder ingestion automation`
+
+### Objective
+
+Implement safe, recoverable, content-idempotent local folder intake without starting business ETL.
+
+### Implemented
+
+- Folder-only input through `data/inbox/`.
+- Watchdog native observer with polling-observer fallback.
+- Non-recursive monitoring and startup inbox scan.
+- Bounded deduplicating queue and single ingestion worker.
+- Reusable `IngestionService`.
+- File stabilization using size and modification-time checks.
+- Safe Windows path handling and regular/readable-file validation.
+- CSV-only business intake, temporary/partial-file ignores, and configured maximum size.
+- Streaming SHA-256 and content-level idempotency.
+- Immutable raw archive with checksum, size, and collision verification.
+- Rejected-file handling with machine-readable reason sidecars.
+- Run registration, technical-failure recovery, and restart/crash reconciliation.
+- Bounded transient database retries and clean watcher shutdown.
+
+Current M3 ingestion states are `RECEIVED`, `DUPLICATE`, `REJECTED`, and `FAILED`.
+
+### Migration
+
+- **Alembic revision:** `8e5f3a2c1d7b`
+- **Change:** `ops.ingestion_runs.file_id` became nullable.
+- **Reason:** A file-level failure or rejection can occur before a canonical archived file exists.
+
+No unrelated M2 schema redesign occurred.
+
+### Verification
+
+Historical verified results:
+
+- 71 tests passed.
+- M3 migration upgrade passed.
+- Downgrade to the M2 state passed.
+- Re-upgrade passed.
+- `alembic check` was clean.
+- PostgreSQL `SELECT 1` passed.
+- `pip check` was clean.
+- Operational test rows were cleaned afterward.
+- Analytics tables remained empty.
+
+### Important Decisions
+
+- SHA-256 is the canonical file-content identity.
+- Duplicate filesystem events must not create duplicate receipts.
+- Identical file contents cannot produce duplicate production data later.
+- Accepted raw input is archived immutably.
+- Deterministic file-level failures are rejected.
+- Technical failures remain recoverable.
+- Ingestion does not contain business ETL rules.
+
+### Boundary After Completion
+
+M3 did not implement business-column parsing, Pandera validation, missing-value handling, business-row duplicate handling, outlier logic, analytics-table loading, KPI computation, dashboard, or AI.
+
+## Architecture Realignment — Gmail Removal
+
+This architecture change is not a milestone.
+
+The initial project roadmap included Gmail/email attachment ingestion as a second input channel. After M3, an experimental Gmail implementation was developed in the working tree but was never committed as an accepted project baseline. Its exact temporary contents are not independently recoverable from Git history and are therefore not recorded as verified committed functionality.
+
+The project owner subsequently made a permanent architecture decision to support only `data/inbox/` as the business-data intake channel. Folder ingestion already provides the required zero-touch processing trigger after a user places a CSV in the monitored directory. Gmail would add unnecessary OAuth, credential and token management, external API dependency, polling, mailbox configuration, and operational complexity.
+
+The uncommitted Gmail implementation was discarded, and the project returned to the verified M3 implementation baseline. Gmail/email ingestion is permanently out of scope and was never a completed milestone.
+
+The roadmap was realigned to 10 milestones, the previous Gmail milestone was removed, and M4 became ETL & Data Quality. Project documentation was subsequently redesigned around the folder-only architecture.
+
+## Remaining Roadmap
+
+### M4 — ETL & Data Quality — NOT STARTED
+
+Validate and transform incoming manufacturing CSV data, enforce deterministic data-quality rules, safely correct recoverable values, flag anomalies, and quarantine unsafe records.
+
+### M5 — PostgreSQL Data Loading — NOT STARTED
+
+Normalize accepted data into dimensions and facts and load PostgreSQL transactionally using efficient bulk operations and reconciliation.
+
+### M6 — KPI Engine — NOT STARTED
+
+Implement and test deterministic supply-chain KPI calculations, analytical views or query contracts, comparisons, and drill-down reconciliation.
+
+### M7 — Streamlit Dashboard — NOT STARTED
+
+Build the PostgreSQL-backed interactive analytics dashboard according to [DESIGN.md](DESIGN.md).
+
+### M8 — AI Insights — NOT STARTED
+
+Add non-authoritative structured operational insights using Groq and `openai/gpt-oss-20b` over curated analytical summaries.
+
+### M9 — End-to-End Automation — NOT STARTED
+
+Connect ingestion, ETL, loading, analytics readiness, AI execution, state transitions, retries, and recovery into the complete automated pipeline.
+
+### M10 — Hardening & Interview Demo — NOT STARTED
+
+Validate 100,000-row performance, failure recovery, security, documentation, resetability, and the final interview demonstration workflow.
+
+## Decision Log
+
+| Area | Durable Decision |
+|---|---|
+| Scope | B2B manufacturing only. |
+| Intake | Folder-only intake through `data/inbox/`; Gmail/email ingestion is permanently excluded. |
+| Raw Data | Accepted raw CSV is retained as an immutable audit and replay archive. |
+| Data Representation | No persisted CSV-to-JSON intermediate. |
+| Authoritative Store | PostgreSQL is authoritative for cleaned relational business data. |
+| Data Quality | Deterministic data quality precedes AI; unsafe records are quarantined rather than silently removed. |
+| AI | AI is advisory only and cannot modify authoritative records or replace deterministic KPIs. |
+| Protected Dataset Assets | Generator business logic, generator seed, sample CSV, and issue manifest require explicit approval before modification. The issue manifest is test-only and must never be loaded as business data. |
+
+## Verification Baselines
+
+| Milestone | Commit | Tests | Migration Verification | DB Smoke | pip check |
+|---|---|---:|---|---|---|
+| M1 | `918891b` | 12 passed | Not applicable | Passed | Clean |
+| M2 | `a5399ab` | 35 passed | Upgrade, downgrade, re-upgrade and check passed | Passed | Clean |
+| M3 | `b7c260d` | 71 passed | Upgrade, downgrade to M2, re-upgrade and check passed | Passed | Clean |
+
+These are historical verified milestone baselines and were not rerun solely for creation of `MILESTONES.md`.
+
+## Rules for Maintaining This History
+
+1. Update this file only after milestone implementation has been verified.
+2. Record the baseline commit only after that milestone has actually been committed.
+3. Never silently rewrite previously verified historical results.
+4. If historical information requires correction, record the correction clearly.
+5. Record verified facts, not speculative implementation plans.
+6. Do not include credentials, secrets, raw tokens, passwords, or database URLs.
+7. Do not use this file as a debugging diary.
+8. Avoid giant file listings or low-value temporary implementation details.
+9. Major durable architecture decisions may be recorded between milestones.
+10. Current source code and migrations override historical descriptions when implementation evolves.
+11. Canonical requirements remain in the PRD.
+12. Engineering policy remains in `RULES.md`.
+13. Architecture details remain in `ARCHITECTURE.md`.
