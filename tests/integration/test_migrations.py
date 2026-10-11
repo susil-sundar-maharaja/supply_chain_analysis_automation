@@ -1,14 +1,15 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta
 import hashlib
+from importlib import import_module
 from typing import Any, Iterator
 from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import Engine, func, inspect, select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 
 from supply_chain_analytics.database.connection import create_database_engine
 from supply_chain_analytics.database import tables
@@ -240,7 +241,7 @@ def _insert_valid_graph(connection: Any, token: str | None = None) -> dict[str, 
             ingestion_run_id=run_id,
         )
     )
-    pickup = datetime(2026, 1, 4, tzinfo=timezone.utc)
+    pickup = datetime(2026, 1, 4)
     connection.execute(
         tables.shipments.insert().values(
             shipment_id=ids["shipment_id"],
@@ -269,7 +270,7 @@ def _insert_valid_graph(connection: Any, token: str | None = None) -> dict[str, 
 
 
 def _shipment_values(ids: dict[str, Any], token: str) -> dict[str, Any]:
-    pickup = datetime(2026, 1, 4, tzinfo=timezone.utc)
+    pickup = datetime(2026, 1, 4)
     return {
         "shipment_id": f"SHP-X-{token}",
         "order_line_id": ids["order_line_id"],
@@ -320,6 +321,27 @@ def test_database_constraints_and_indexes_exist(db_engine: Engine) -> None:
     assert {fk["referred_schema"] for fk in inspector.get_foreign_keys(
         "shipments", schema="analytics"
     )} == {"analytics", "ops"}
+
+
+def test_shipment_timestamps_preserve_naive_wall_clock_schema(db_engine: Engine) -> None:
+    columns = {
+        column["name"]: column
+        for column in inspect(db_engine).get_columns("shipments", schema="analytics")
+    }
+    assert columns["pickup_timestamp"]["type"].timezone is False
+    assert columns["delivered_timestamp"]["type"].timezone is False
+
+
+def test_timestamp_migration_guard_rejects_nonempty_shipments(db_connection: Any) -> None:
+    _insert_valid_graph(db_connection)
+    migration = import_module(
+        "migrations.versions.c8f2a1d4e6b7_make_shipment_timestamps_timezone_naive"
+    )
+    savepoint = db_connection.begin_nested()
+    with pytest.raises(DBAPIError, match="requires an empty analytics.shipments table"):
+        db_connection.execute(migration._EMPTY_SHIPMENTS_GUARD)
+    if savepoint.is_active:
+        savepoint.rollback()
 
 
 def test_valid_fixture_inserts_successfully(db_connection: Any) -> None:
@@ -399,7 +421,7 @@ def test_invalid_production_relationships_are_rejected(
         {"delivered_quantity": 11},
         {"damaged_quantity": 11},
         {
-            "delivered_timestamp": datetime(2026, 1, 3, tzinfo=timezone.utc),
+            "delivered_timestamp": datetime(2026, 1, 3),
         },
         {"on_time_flag": True, "in_full_flag": False, "otif_flag": True},
     ],
