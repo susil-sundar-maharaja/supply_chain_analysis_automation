@@ -58,6 +58,12 @@ class Settings(BaseSettings):
     folder_watcher_poll_interval_seconds: float = Field(
         default=2.0, gt=0, validation_alias="FOLDER_WATCHER_POLL_INTERVAL_SECONDS"
     )
+    etl_max_quarantine_ratio: float = Field(
+        default=0.10,
+        ge=0.0,
+        le=1.0,
+        validation_alias="ETL_MAX_QUARANTINE_RATIO",
+    )
 
     @field_validator("log_level")
     @classmethod

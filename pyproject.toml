@@ -12,6 +12,7 @@ dependencies = [
     "alembic",
     "numpy",
     "pandas",
+    "pandera[pandas]>=0.30,<0.34",
     "pydantic-settings",
     "SQLAlchemy",
     "psycopg[binary]",
