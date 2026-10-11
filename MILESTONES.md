@@ -18,15 +18,15 @@ Current source code, current migrations, and the canonical project specification
 | M1 — Project Foundation | COMPLETE |
 | M2 — Database Schema | COMPLETE |
 | M3 — Folder Ingestion | COMPLETE |
-| M4 — ETL & Data Quality | NOT STARTED |
-| M5 — PostgreSQL Data Loading | NOT STARTED |
+| M4 — ETL & Data Quality | COMPLETE |
+| M5 — PostgreSQL Data Loading | NOT STARTED / NEXT |
 | M6 — KPI Engine | NOT STARTED |
 | M7 — Streamlit Dashboard | NOT STARTED |
 | M8 — AI Insights | NOT STARTED |
 | M9 — End-to-End Automation | NOT STARTED |
 | M10 — Hardening & Interview Demo | NOT STARTED |
 
-**Current next milestone:** M4 — ETL & Data Quality.
+**Current next milestone:** M5 — PostgreSQL Data Loading.
 
 ## M1 — Project Foundation
 
@@ -225,13 +225,54 @@ The uncommitted Gmail implementation was discarded, and the project returned to 
 
 The roadmap was realigned to 10 milestones, the previous Gmail milestone was removed, and M4 became ETL & Data Quality. Project documentation was subsequently redesigned around the folder-only architecture.
 
+## M4 — ETL & Data Quality
+
+### Status and Commit
+
+- **Status:** COMPLETE
+- **Commit:** `b2627807d288303d3524185ff21295844a63e12c`
+- **Commit message:** `M4: ETL and data quality`
+
+### Objective
+
+Build the deterministic ETL and Data Quality boundary between archived raw CSV intake and future PostgreSQL business-data loading.
+
+### Implemented
+
+- Archived CSV parsing with an exact 69-column canonical contract, canonical ordering, stable source-row identity, explicit nullable type coercion, and Pandera validation.
+- Deterministic normalization and safe corrections with DQ evidence across critical, recoverable, optional, and KPI-critical missing-value policies.
+- Exact duplicate and identical/conflicting business-key duplicate handling, business-invariant validation, quarantine, and complete reconciliation.
+- Configurable 10% quarantine-ratio batch rejection.
+- Advisory 3× IQR anomaly detection with a minimum statistical peer-group size of 50.
+- Ops-only DQ/quarantine persistence, stage timings, and a transient `ETLResult` handoff for M5 without a permanent staging table.
+
+### Verification
+
+- 109 tests passed; the opt-in full 100,000-row test was intentionally skipped in the ordinary full-suite run.
+- The explicit 100,000-row verification passed: 100,000 source rows, 98,000 accepted rows, 0 quarantined rows, 2,000 duplicates removed, 2,318 corrections, 5,023 warnings, and 2,319 `OUTLIER_FLAG` events.
+- Reconciliation passed; the explicit ETL run completed in approximately 6.2 seconds.
+- Alembic check passed, the current head remained `8e5f3a2c1d7b`, and no M4 migration was created.
+- PostgreSQL smoke passed and `pip check` was clean.
+- Analytics business tables remained empty and operational test records were cleaned to zero.
+- M5 was not implemented.
+
+### Important Decisions
+
+- Silent row loss is prohibited and source-row traceability is mandatory.
+- Only deterministic safe corrections may change working values.
+- Statistical anomalies are advisory only; statistical outliers alone cannot reject, quarantine, delete, or change rows.
+- The configurable quarantine-ratio batch threshold is 10%; IQR uses a 3× multiplier and a minimum peer-group size of 50.
+- `ETLResult` is the transient logical staging handoff; no permanent staging table was introduced.
+- M4 writes operational evidence only; M5 owns analytics loading.
+- The issue manifest remains test-only and never enters business processing.
+
+### Boundary After Completion
+
+M4 does not implement analytics dimension/fact loading, bulk PostgreSQL business loading, KPI computation or views, dashboarding, AI insights, or full end-to-end orchestration.
+
 ## Remaining Roadmap
 
-### M4 — ETL & Data Quality — NOT STARTED
-
-Validate and transform incoming manufacturing CSV data, enforce deterministic data-quality rules, safely correct recoverable values, flag anomalies, and quarantine unsafe records.
-
-### M5 — PostgreSQL Data Loading — NOT STARTED
+### M5 — PostgreSQL Data Loading — NOT STARTED / NEXT
 
 Normalize accepted data into dimensions and facts and load PostgreSQL transactionally using efficient bulk operations and reconciliation.
 
@@ -275,8 +316,9 @@ Validate 100,000-row performance, failure recovery, security, documentation, res
 | M1 | `918891b` | 12 passed | Not applicable | Passed | Clean |
 | M2 | `a5399ab` | 35 passed | Upgrade, downgrade, re-upgrade and check passed | Passed | Clean |
 | M3 | `b7c260d` | 71 passed | Upgrade, downgrade to M2, re-upgrade and check passed | Passed | Clean |
+| M4 | `b262780` | 109 passed, 1 skipped | No migration; Alembic check passed | Passed | Clean |
 
-These are historical verified milestone baselines and were not rerun solely for creation of `MILESTONES.md`.
+These are historical verified milestone baselines and were not rerun solely for creation of `MILESTONES.md`. The M4 opt-in full 100,000-row test was executed separately and passed.
 
 ## Rules for Maintaining This History
 

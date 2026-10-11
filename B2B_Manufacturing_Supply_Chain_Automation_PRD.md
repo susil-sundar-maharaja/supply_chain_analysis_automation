@@ -11,8 +11,8 @@
 | Canonical format | Markdown |
 | Status | Active implementation source of truth |
 | Architecture version | Folder-only ingestion architecture |
-| Current delivery status | M1-M3 complete; M4 not started |
-| Latest verified baseline | `b7c260de0a4f2bb26d54581c62c69d7397bad34b` |
+| Current delivery status | M1-M4 complete; M5 not started / next |
+| Latest verified baseline | `b2627807d288303d3524185ff21295844a63e12c` |
 
 This document is the single canonical product and implementation specification. Earlier PRDs that included email or Gmail ingestion are superseded and are not part of the active repository documentation set.
 
@@ -248,7 +248,7 @@ M3 is implemented and must remain stable while later milestones are built.
 
 ### 10.4 Implemented Ingestion Statuses
 
-- `RECEIVED`: a new canonical file is safely registered and ready for future ETL.
+- `RECEIVED`: a new canonical file is safely registered and ready for ETL.
 - `DUPLICATE`: the receipt resolves to existing canonical content and does not create a second archive.
 - `REJECTED`: file-level validation makes the input unsafe to process.
 - `FAILED`: an unexpected technical failure occurred and recovery evidence is retained.
@@ -294,7 +294,7 @@ Rules:
 - Optional IsolationForest scores may support investigation but cannot delete or rewrite records.
 - Every correction, exclusion, flag, and quarantine action includes a rule code, affected key, run ID, and reason.
 - Run reconciliation must explain raw, accepted, quarantined, and removed exact-duplicate counts.
-- M4 may introduce a configurable batch-rejection policy when data-quality failures exceed an unacceptable threshold. No percentage is approved yet; the exact threshold and qualifying rules must be decided during M4 inspection. Record-level quarantine remains required regardless of any batch-level decision.
+- The configurable quarantine-ratio batch-rejection threshold is 10%, calculated as `quarantined_rows / (source_rows - removed_duplicate_rows)`. A ratio greater than `0.10` rejects the batch; exactly 10% remains acceptable. Structural or systemic failures may reject independently, and statistical anomaly counts alone do not contribute to this threshold. Record-level quarantine remains required regardless of any batch-level decision.
 
 ## 12. Database Architecture
 
@@ -439,7 +439,7 @@ RECEIVED
 
 Terminal or error states are `DUPLICATE`, `REJECTED`, and `FAILED`.
 
-M3 currently implements receipt-level `RECEIVED`, `DUPLICATE`, `REJECTED`, and `FAILED`. `VALIDATING` and `TRANSFORMING` begin with M4; `LOADING` and reconciliation begin with M5; `ANALYTICS_READY` is supported by the KPI-ready loading flow; `AI_PENDING` arrives with M8; the full transition orchestration and final completion semantics are completed in M9.
+M1-M3 implement receipt-level `RECEIVED`, `DUPLICATE`, `REJECTED`, and `FAILED`. M4 implements `VALIDATING`, `TRANSFORMING`, and ETL reconciliation. `LOADING`, load reconciliation, and `ANALYTICS_READY` remain future work; `AI_PENDING` arrives with M8, and full transition orchestration and final completion semantics arrive with M9.
 
 State transitions must be durable, timestamped, monotonic for a normal attempt, and safe to resume. A deterministic validation rejection is not retried as a transient technical failure.
 
@@ -526,13 +526,13 @@ Scope: watchdog, monitored inbox, startup scan, stable-file detection, file vali
 
 ### M4 - ETL and Data Quality
 
-**Status: NOT STARTED**
+**Status: COMPLETE**
 
 Scope: CSV schema and type validation, Pandera, deterministic conversion, missing-value policy, exact duplicate business rows, conflicting business keys, invariants, outlier flags, safe corrections, quarantine, and DQ events.
 
 ### M5 - PostgreSQL Data Loading
 
-**Status: NOT STARTED**
+**Status: NOT STARTED / NEXT**
 
 Scope: accepted DataFrame normalization, dimensions, facts, transactional bulk load, upsert policy, run reconciliation, and idempotent database loading.
 

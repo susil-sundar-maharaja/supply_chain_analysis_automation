@@ -6,9 +6,9 @@ This document describes how technical components connect, where data is owned, a
 
 ## 2. Architecture Status Legend
 
-- **IMPLEMENTED:** Present in the verified M1-M3 baseline.
-- **NEXT:** Approved M4 boundary, not implemented.
-- **PLANNED:** Approved later architecture, not implemented.
+- **IMPLEMENTED:** Present in the verified M1-M4 baseline.
+- **NEXT:** Approved M5 boundary, not implemented.
+- **PLANNED:** Approved M6+ architecture, not implemented.
 
 ## 3. System Context
 
@@ -27,7 +27,7 @@ flowchart LR
 
 ## 4. End-to-End Architecture
 
-The first six processing stages are implemented through immutable archive and run registration. ETL/DQ is next; loading and downstream consumers are planned.
+Processing is implemented through immutable archive, run registration, and ETL/DQ. PostgreSQL business loading is next; downstream consumers are planned.
 
 ```mermaid
 flowchart LR
@@ -37,9 +37,9 @@ flowchart LR
     S --> V[File validation - IMPLEMENTED]
     V --> H[SHA-256 and idempotency - IMPLEMENTED]
     H --> A[Immutable archive - IMPLEMENTED]
-    A --> E[ETL and DQ - NEXT]
-    E --> T[Accepted validated representation - NEXT]
-    T --> P[(PostgreSQL analytics - PLANNED LOAD)]
+    A --> E[ETL and DQ - IMPLEMENTED]
+    E --> T[Accepted validated ETLResult - IMPLEMENTED]
+    T --> P[(PostgreSQL analytics - NEXT LOAD)]
     P --> K[KPI layer - PLANNED]
     K --> D[Streamlit and Plotly - PLANNED]
     K --> G[Optional Groq AI insights - PLANNED]
@@ -55,13 +55,15 @@ flowchart LR
 - **KPI outputs:** Deterministic derived analytical contracts own formulas, denominators, exclusions, and drill-down reconciliation.
 - **AI output:** Advisory derived content only; it cannot modify authoritative data or replace deterministic KPIs.
 
-## 6. Current Implemented Architecture - M1 to M3
+## 6. Current Implemented Architecture - M1 to M4
 
 **IMPLEMENTED:** Typed settings resolve project-relative paths and protect the database URL as a secret. Standard logging writes structured context to console and rotating local files with basic credential redaction. The database layer provides a lazy PostgreSQL engine, SQLAlchemy Core metadata, schema-qualified tables, Alembic migrations, and a connection smoke test.
 
 The folder watcher performs a non-recursive startup scan and translates create, modify, and move notifications into a bounded queue. A single worker calls the reusable `IngestionService`; event handlers do not process files. `IngestionService` owns path safety, file stability, file-level validation, streaming SHA-256, archive integrity, rejection, cleanup, and restart recovery. `IngestionRepository` owns M3 persistence and does not write analytics business tables.
 
-M1-M3 do not parse business rows, perform ETL/DQ, populate analytics tables, calculate KPIs, render a dashboard, or call AI.
+M4 reads an immutable archived CSV, validates and transforms it deterministically, returns accepted validated data in an `ETLResult`, and persists DQ/quarantine evidence only in `ops`. It preserves source-row identity and does not write analytics business tables.
+
+M1-M4 do not populate analytics business tables, calculate KPIs, render a dashboard, call AI, or provide full end-to-end orchestration.
 
 ## 7. Folder Ingestion Architecture
 
@@ -93,7 +95,7 @@ Repeated notifications for an active path are collapsed while queued. Repository
 
 Current states are:
 
-- `RECEIVED`: new canonical content is archived and ready for future ETL.
+- `RECEIVED`: new canonical content is archived and ready for ETL.
 - `DUPLICATE`: content already has a canonical file and no second archive is created.
 - `REJECTED`: deterministic file-level validation makes processing unsafe.
 - `FAILED`: an unexpected technical failure occurred and recovery evidence is preserved.
@@ -160,7 +162,7 @@ erDiagram
 
 The diagram is intentionally conceptual; current SQLAlchemy metadata and migrations remain authoritative for columns, nullability, constraints, and exact cardinality enforcement.
 
-## 11. M4 - ETL and Data Quality Architecture [NEXT]
+## 11. M4 - ETL and Data Quality Architecture [IMPLEMENTED]
 
 M4 begins from the immutable archived CSV and produces validated, traceable processing results:
 
@@ -176,9 +178,9 @@ archived raw input
   -> source/accepted/quarantined/duplicate reconciliation
 ```
 
-The accepted staging representation is transient and controlled. M4 must retain source-row identity and must not load authoritative analytics tables. Any DQ/quarantine persistence needed by the approved M4 design remains operational evidence, not production business loading.
+The accepted `ETLResult` staging representation is transient and controlled. M4 retains source-row identity and does not load authoritative analytics tables. DQ/quarantine persistence is operational evidence, not production business loading.
 
-## 12. M5 - PostgreSQL Loading Architecture [PLANNED]
+## 12. M5 - PostgreSQL Loading Architecture [NEXT]
 
 M5 transforms accepted validated data into normalized dimension and fact structures, resolves required keys, and uses measured bulk loading. A logical batch load is transactional: reconciliation and integrity checks precede commit; any failure rolls back the production load. Replay and retries must not duplicate authoritative records.
 
@@ -217,7 +219,7 @@ stateDiagram-v2
     AI_PENDING --> COMPLETED: AI failure recorded
 ```
 
-Only `RECEIVED`, `DUPLICATE`, `REJECTED`, and `FAILED` are implemented today. Later transitions must be durable, timestamped, restart-safe, and monotonic for a normal attempt.
+`RECEIVED`, `VALIDATING`, `TRANSFORMING`, `DUPLICATE`, `REJECTED`, and `FAILED` are implemented today. `LOADING`, `ANALYTICS_READY`, `AI_PENDING`, and `COMPLETED` remain planned and must be durable, timestamped, restart-safe, and monotonic for a normal attempt.
 
 ## 17. Cross-Cutting Concerns
 
@@ -255,7 +257,7 @@ src/supply_chain_analytics/
   config/                implemented typed settings
   dashboard/             planned dashboard boundary
   database/              implemented connection and schema metadata
-  etl/                   M4 placeholder; no ETL implementation yet
+  etl/                   implemented M4 parsing, validation, DQ, reconciliation, and handoff
   ingestion/             implemented M3 folder ingestion
   kpi/                   planned KPI boundary
   utils/                 implemented shared logging
