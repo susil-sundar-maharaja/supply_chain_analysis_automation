@@ -10,8 +10,8 @@ This project automates B2B manufacturing supply-chain analysis from a folder-del
 - Root: `E:\python\supply_chain_analysis_automation`
 - Canonical PRD: `B2B_Manufacturing_Supply_Chain_Automation_PRD.md`
 - Roadmap: 10 milestones
-- Current status: M1 complete, M2 complete, M3 complete, M4 ETL and Data Quality complete; M5 PostgreSQL Data Loading is next and not started
-- Latest verified baseline: M4 commit `b2627807d288303d3524185ff21295844a63e12c`
+- Current status: M1 complete, M2 complete, M3 complete, M4 ETL and Data Quality complete, M5 PostgreSQL Data Loading complete; M6 KPI Engine is next and not started
+- Latest verified baseline: M5 commit `ed22d3db3c68cf2f52d7a4578472f1042fd57faa`
 
 ## Required Reading Before Coding
 

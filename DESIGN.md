@@ -157,7 +157,7 @@ Every badge uses text plus semantic color; icons are optional reinforcement.
 | `REJECTED` | Error; deterministic input or DQ rejection |
 | `FAILED` | Error; technical failure requiring recovery or investigation |
 
-`RECEIVED`, `VALIDATING`, `TRANSFORMING`, `DUPLICATE`, `REJECTED`, and `FAILED` are currently implemented. `LOADING`, `ANALYTICS_READY`, `AI_PENDING`, and `COMPLETED` remain planned.
+`RECEIVED`, `VALIDATING`, `TRANSFORMING`, `LOADING`, `ANALYTICS_READY`, `DUPLICATE`, `REJECTED`, and `FAILED` are currently implemented. `AI_PENDING` and `COMPLETED` remain planned.
 
 ## 15. Data Quality Indicators
 

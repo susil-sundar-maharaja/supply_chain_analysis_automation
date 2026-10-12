@@ -24,14 +24,14 @@ If these sources conflict, do not guess. Stop after inspection and report the co
 
 ## 3. Approved Technology Stack
 
-| Technology | Purpose | Status before M4 |
+| Technology | Purpose | Current status |
 | --- | --- | --- |
 | Python 3.12 | Application language and orchestration | Installed/current |
-| pandas | Tabular parsing and vectorized transformation | Installed/current; substantive ETL use begins M4 |
-| NumPy | Vectorized numeric operations | Installed/current; substantive ETL use begins M4 |
-| Pandera | Schema and business-rule validation | Approved for M4; not currently installed |
+| pandas | Tabular parsing and vectorized transformation | Installed/current; used by M4 and M5 |
+| NumPy | Vectorized numeric operations | Installed/current; used by M4 and M5 |
+| Pandera | Schema and business-rule validation | Installed/current; used by M4 |
 | SQLAlchemy | Core metadata and database access | Installed/current |
-| psycopg | PostgreSQL driver and future bulk loading | Installed/current |
+| psycopg | PostgreSQL driver and M5 COPY/bulk loading | Installed/current; used by M5 |
 | PostgreSQL | Authoritative cleaned relational store | Current external service |
 | Alembic | Reviewed schema migrations | Installed/current |
 | watchdog | Monitored-folder events | Installed/current |

@@ -19,14 +19,14 @@ Current source code, current migrations, and the canonical project specification
 | M2 — Database Schema | COMPLETE |
 | M3 — Folder Ingestion | COMPLETE |
 | M4 — ETL & Data Quality | COMPLETE |
-| M5 — PostgreSQL Data Loading | NOT STARTED / NEXT |
-| M6 — KPI Engine | NOT STARTED |
+| M5 — PostgreSQL Data Loading | COMPLETE |
+| M6 — KPI Engine | NOT STARTED / NEXT |
 | M7 — Streamlit Dashboard | NOT STARTED |
 | M8 — AI Insights | NOT STARTED |
 | M9 — End-to-End Automation | NOT STARTED |
 | M10 — Hardening & Interview Demo | NOT STARTED |
 
-**Current next milestone:** M5 — PostgreSQL Data Loading.
+**Current next milestone:** M6 — KPI Engine.
 
 ## M1 — Project Foundation
 
@@ -270,13 +270,62 @@ Build the deterministic ETL and Data Quality boundary between archived raw CSV i
 
 M4 does not implement analytics dimension/fact loading, bulk PostgreSQL business loading, KPI computation or views, dashboarding, AI insights, or full end-to-end orchestration.
 
+## M5 — PostgreSQL Data Loading
+
+### Status and Commit
+
+- **Status:** COMPLETE
+- **Commit:** `ed22d3db3c68cf2f52d7a4578472f1042fd57faa`
+- **Commit message:** `M5: PostgreSQL data loading`
+- **Alembic revision:** `c8f2a1d4e6b7`
+
+### Objective
+
+Load the validated M4 `ETLResult` into normalized PostgreSQL analytics tables safely, efficiently, transactionally, and idempotently.
+
+### Implemented
+
+- Intentional mapping of all 69 canonical columns into 12 normalized analytics tables through deterministic relational frames.
+- Conservative master merging with safe null-to-value enrichment and fail-closed non-null conflicts.
+- Immutable transactional facts: identical records are no-ops and changed existing facts fail the batch.
+- psycopg COPY into transaction-scoped temporary tables followed by set-based PostgreSQL merges.
+- One atomic batch transaction with master/fact conflict detection, FK validation, and per-table reconciliation.
+- Idempotent successful reruns and the `TRANSFORMING -> LOADING -> ANALYTICS_READY` state transition.
+- Immutable `LoadResult` and `TableLoadResult` contracts with safe timing and result metrics.
+- Shipment pickup and delivery business timestamps changed to timezone-naive PostgreSQL timestamps.
+
+### Verification
+
+- 139 tests passed; 2 explicit opt-in tests were intentionally skipped in the ordinary suite.
+- Migration upgrade, downgrade, re-upgrade, and Alembic check passed.
+- PostgreSQL smoke test passed and `pip check` was clean.
+- The separately executed opt-in 100,000-row M4-to-M5 verification passed with 98,000 accepted rows.
+- Final table counts were customers 250, products 120, suppliers 40, plants 5, warehouses 8, carriers 12, vehicles 289, orders 50,920, order lines 98,000, production records 98,000, inventory fulfillment 98,000, and shipments 98,000.
+- The load inserted 443,644 relational rows with 0 updates/enrichments, 0 existing/no-op rows on the first load, and 0 conflicts.
+- All 11 FK anti-join checks passed; reconciliation passed and the final run state was `ANALYTICS_READY`.
+- A same-run rerun added 0 rows and returned controlled already-loaded behavior.
+- Loader time was approximately 25.1 seconds, or about 3,899 accepted rows per second.
+- Cleanup restored all analytics tables and M5 test operational records to zero rows.
+- M6 was not implemented.
+
+### Important Decisions
+
+- PostgreSQL is authoritative for cleaned relational business data.
+- One ingestion batch uses one atomic database transaction.
+- Masters permit safe null-to-value enrichment; conflicting non-null attributes fail closed.
+- Transactional facts are immutable; identical facts are no-ops and changed facts fail the batch.
+- Loading uses COPY and transaction-scoped temporary tables; no permanent staging tables are introduced.
+- Successful same-run loading is idempotent.
+- Shipment source wall-clock timestamps remain timezone-naive in PostgreSQL.
+- M6 owns KPI formulas, aggregation, views, and analytical query contracts.
+
+### Boundary After Completion
+
+M5 does not implement KPI calculations, KPI analytical views, dashboarding, AI insights, or full M9 end-to-end orchestration.
+
 ## Remaining Roadmap
 
-### M5 — PostgreSQL Data Loading — NOT STARTED / NEXT
-
-Normalize accepted data into dimensions and facts and load PostgreSQL transactionally using efficient bulk operations and reconciliation.
-
-### M6 — KPI Engine — NOT STARTED
+### M6 — KPI Engine — NOT STARTED / NEXT
 
 Implement and test deterministic supply-chain KPI calculations, analytical views or query contracts, comparisons, and drill-down reconciliation.
 
@@ -317,8 +366,9 @@ Validate 100,000-row performance, failure recovery, security, documentation, res
 | M2 | `a5399ab` | 35 passed | Upgrade, downgrade, re-upgrade and check passed | Passed | Clean |
 | M3 | `b7c260d` | 71 passed | Upgrade, downgrade to M2, re-upgrade and check passed | Passed | Clean |
 | M4 | `b262780` | 109 passed, 1 skipped | No migration; Alembic check passed | Passed | Clean |
+| M5 | `ed22d3d` | 139 passed, 2 skipped | `c8f2a1d4e6b7`; upgrade, downgrade, re-upgrade and check passed | Passed | Clean |
 
-These are historical verified milestone baselines and were not rerun solely for creation of `MILESTONES.md`. The M4 opt-in full 100,000-row test was executed separately and passed.
+These are historical verified milestone baselines and were not rerun solely for creation of `MILESTONES.md`. The M4 opt-in full 100,000-row ETL test and the M5 opt-in full 100,000-row loading test were executed separately and passed.
 
 ## Rules for Maintaining This History
 

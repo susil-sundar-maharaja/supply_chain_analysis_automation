@@ -19,9 +19,10 @@ The canonical product and implementation specification is [B2B_Manufacturing_Sup
 - M2 - Database Schema: complete.
 - M3 - Folder Ingestion: complete.
 - M4 - ETL and Data Quality: complete.
-- M5 - PostgreSQL Data Loading: next; not started.
+- M5 - PostgreSQL Data Loading: complete.
+- M6 - KPI Engine: next; not started.
 
-M1-M4 implement the project foundation, PostgreSQL schema, monitored-folder ingestion, and deterministic ETL/data quality from archived CSV through accepted or quarantined results and operational DQ evidence. PostgreSQL business loading, KPIs, dashboard, AI, and end-to-end orchestration are not implemented.
+M1-M5 implement the project foundation, PostgreSQL schema, monitored-folder ingestion, deterministic ETL/data quality, and normalized relational loading. M5 consumes the validated `ETLResult` directly and loads 12 analytics tables through PostgreSQL COPY, transaction-scoped temporary tables, and set-based merges with atomicity, reconciliation, and successful-run idempotency. KPIs, dashboard, AI, and full end-to-end orchestration are not implemented.
 
 ## Architecture
 
@@ -33,8 +34,10 @@ data/inbox
   -> Immutable raw archive
   -> Ingestion run registration
   -> ETL and Data Quality
-  -> future PostgreSQL business loading
-  -> future KPI / dashboard / AI stages
+  -> PostgreSQL relational loading
+  -> future KPI Engine
+  -> future dashboard
+  -> future AI
 ```
 
 PostgreSQL uses the `ops` schema for ingestion and data-quality traceability and the `analytics` schema for normalized manufacturing supply-chain records. Application objects are schema-qualified; Alembic keeps its version table in `public`.

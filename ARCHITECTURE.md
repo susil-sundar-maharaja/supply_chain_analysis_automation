@@ -6,9 +6,9 @@ This document describes how technical components connect, where data is owned, a
 
 ## 2. Architecture Status Legend
 
-- **IMPLEMENTED:** Present in the verified M1-M4 baseline.
-- **NEXT:** Approved M5 boundary, not implemented.
-- **PLANNED:** Approved M6+ architecture, not implemented.
+- **IMPLEMENTED:** Present in the verified M1-M5 baseline.
+- **NEXT:** Approved M6 boundary, not implemented.
+- **PLANNED:** Approved M7+ architecture, not implemented.
 
 ## 3. System Context
 
@@ -27,7 +27,7 @@ flowchart LR
 
 ## 4. End-to-End Architecture
 
-Processing is implemented through immutable archive, run registration, and ETL/DQ. PostgreSQL business loading is next; downstream consumers are planned.
+Processing is implemented through immutable archive, run registration, ETL/DQ, and normalized PostgreSQL business loading. KPI computation is next; downstream consumers are planned.
 
 ```mermaid
 flowchart LR
@@ -39,8 +39,9 @@ flowchart LR
     H --> A[Immutable archive - IMPLEMENTED]
     A --> E[ETL and DQ - IMPLEMENTED]
     E --> T[Accepted validated ETLResult - IMPLEMENTED]
-    T --> P[(PostgreSQL analytics - NEXT LOAD)]
-    P --> K[KPI layer - PLANNED]
+    T --> L[Relational loader - IMPLEMENTED]
+    L --> P[(PostgreSQL analytics - IMPLEMENTED)]
+    P --> K[KPI layer - NEXT]
     K --> D[Streamlit and Plotly - PLANNED]
     K --> G[Optional Groq AI insights - PLANNED]
     G --> D
@@ -55,7 +56,7 @@ flowchart LR
 - **KPI outputs:** Deterministic derived analytical contracts own formulas, denominators, exclusions, and drill-down reconciliation.
 - **AI output:** Advisory derived content only; it cannot modify authoritative data or replace deterministic KPIs.
 
-## 6. Current Implemented Architecture - M1 to M4
+## 6. Current Implemented Architecture - M1 to M5
 
 **IMPLEMENTED:** Typed settings resolve project-relative paths and protect the database URL as a secret. Standard logging writes structured context to console and rotating local files with basic credential redaction. The database layer provides a lazy PostgreSQL engine, SQLAlchemy Core metadata, schema-qualified tables, Alembic migrations, and a connection smoke test.
 
@@ -63,7 +64,9 @@ The folder watcher performs a non-recursive startup scan and translates create, 
 
 M4 reads an immutable archived CSV, validates and transforms it deterministically, returns accepted validated data in an `ETLResult`, and persists DQ/quarantine evidence only in `ops`. It preserves source-row identity and does not write analytics business tables.
 
-M1-M4 do not populate analytics business tables, calculate KPIs, render a dashboard, call AI, or provide full end-to-end orchestration.
+M5 consumes the validated `ETLResult`, maps all 69 canonical columns into 12 normalized analytics tables, and loads them through transaction-scoped temporary tables, psycopg COPY, and set-based PostgreSQL merges. Conservative master merging, immutable facts, conflict and FK validation, per-table reconciliation, and successful-run idempotency execute inside one atomic batch transaction.
+
+M1-M5 do not calculate aggregate KPIs, create KPI analytical views, render a dashboard, call AI, or provide full end-to-end orchestration.
 
 ## 7. Folder Ingestion Architecture
 
@@ -104,7 +107,7 @@ Current states are:
 
 The `ops` schema owns ingestion, audit, data-quality, and quarantine lifecycle. The `analytics` schema owns normalized manufacturing masters and transactions. Application objects are explicitly schema-qualified. Alembic owns schema evolution; its version table remains in `public`.
 
-M2 created analytics tables and constraints, but M3 deliberately leaves all analytics business tables empty. Authoritative production loading begins in M5.
+M2 created analytics tables and constraints, M3 deliberately left analytics business tables empty, and M5 now owns authoritative normalized production loading.
 
 ## 10. Entity Relationship Overview
 
@@ -180,11 +183,15 @@ archived raw input
 
 The accepted `ETLResult` staging representation is transient and controlled. M4 retains source-row identity and does not load authoritative analytics tables. DQ/quarantine persistence is operational evidence, not production business loading.
 
-## 12. M5 - PostgreSQL Loading Architecture [NEXT]
+## 12. M5 - PostgreSQL Loading Architecture [IMPLEMENTED]
 
-M5 transforms accepted validated data into normalized dimension and fact structures, resolves required keys, and uses measured bulk loading. A logical batch load is transactional: reconciliation and integrity checks precede commit; any failure rolls back the production load. Replay and retries must not duplicate authoritative records.
+M5 consumes the M4 `ETLResult` directly and maps all 69 canonical business columns into deterministic frames for seven masters and five transaction tables. It streams those frames through psycopg COPY into fixed, transaction-scoped temporary tables and performs set-based PostgreSQL merges on the same SQLAlchemy-managed connection.
 
-## 13. M6 - KPI Architecture [PLANNED]
+Master records allow deterministic null-to-value enrichment but reject conflicting non-null attributes. Transactional facts are immutable: identical existing facts are no-ops and changed facts fail the batch. Conflict checks, targeted FK validation, merges, reconciliation, and the transition from `TRANSFORMING` through `LOADING` to `ANALYTICS_READY` occur inside one atomic transaction. A successful same-run replay returns controlled already-loaded behavior without adding rows.
+
+`ANALYTICS_READY` means normalized relational data is ready for M6. It does not mean KPI calculations or analytical views exist. Shipment `pickup_timestamp` and `delivered_timestamp` preserve timezone-naive source wall-clock values; operational and audit timestamps retain their separately defined timezone-aware semantics.
+
+## 13. M6 - KPI Architecture [NEXT]
 
 M6 owns deterministic, tested KPI formulas and controlled SQL views or versioned query contracts. Critical rates expose numerator, denominator, exclusions, period, and filter context. Dashboard drill-down totals must reconcile with displayed values; formulas must not be independently reimplemented in each UI page.
 
@@ -219,7 +226,7 @@ stateDiagram-v2
     AI_PENDING --> COMPLETED: AI failure recorded
 ```
 
-`RECEIVED`, `VALIDATING`, `TRANSFORMING`, `DUPLICATE`, `REJECTED`, and `FAILED` are implemented today. `LOADING`, `ANALYTICS_READY`, `AI_PENDING`, and `COMPLETED` remain planned and must be durable, timestamped, restart-safe, and monotonic for a normal attempt.
+`RECEIVED`, `VALIDATING`, `TRANSFORMING`, `LOADING`, `ANALYTICS_READY`, `DUPLICATE`, `REJECTED`, and `FAILED` are implemented today. `AI_PENDING`, `COMPLETED`, and full end-to-end orchestration remain planned and must be durable, timestamped, restart-safe, and monotonic for a normal attempt.
 
 ## 17. Cross-Cutting Concerns
 
@@ -259,6 +266,7 @@ src/supply_chain_analytics/
   database/              implemented connection and schema metadata
   etl/                   implemented M4 parsing, validation, DQ, reconciliation, and handoff
   ingestion/             implemented M3 folder ingestion
+  loading/               implemented M5 relational mapping and PostgreSQL loading
   kpi/                   planned KPI boundary
   utils/                 implemented shared logging
 tests/                   unit and PostgreSQL integration tests

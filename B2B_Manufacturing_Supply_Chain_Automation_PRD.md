@@ -11,8 +11,9 @@
 | Canonical format | Markdown |
 | Status | Active implementation source of truth |
 | Architecture version | Folder-only ingestion architecture |
-| Current delivery status | M1-M4 complete; M5 not started / next |
-| Latest verified baseline | `b2627807d288303d3524185ff21295844a63e12c` |
+| Current delivery status | M1-M5 complete; M6 not started / next |
+| Latest verified baseline | `ed22d3db3c68cf2f52d7a4578472f1042fd57faa` |
+| Current Alembic revision | `c8f2a1d4e6b7` |
 
 This document is the single canonical product and implementation specification. Earlier PRDs that included email or Gmail ingestion are superseded and are not part of the active repository documentation set.
 
@@ -196,6 +197,7 @@ src/supply_chain_analytics/
   database/
   etl/
   ingestion/
+  loading/
   kpi/
   utils/
 tests/                   unit and integration tests
@@ -327,7 +329,11 @@ Master records retain first-seen and last-seen run traceability where defined by
 - `analytics.inventory_fulfillment`: warehouse stock movement, reorder levels, and stock-out state.
 - `analytics.shipments`: order-line delivery, carrier/vehicle, quantity, timing, distance, damage, freight, utilization, and OTIF state.
 
-Foreign keys connect facts to masters, transactions to their parent records, and loaded data to `ops.ingestion_runs`. Checksum uniqueness prevents duplicate canonical files. Later loading must use transactional boundaries, bulk operations, reconciliation, and rollback on failure. PostgreSQL stores no raw CSV blob; the archive holds the raw file.
+Shipment `pickup_timestamp` and `delivered_timestamp` preserve the source business wall-clock values as PostgreSQL timestamps without time zone. No UTC, machine-local, session, or other timezone may be inferred while the source contract remains timezone-naive.
+
+Foreign keys connect facts to masters, transactions to their parent records, and loaded data to `ops.ingestion_runs`. Checksum uniqueness prevents duplicate canonical files. Production loading uses transactional boundaries, bulk operations, reconciliation, and rollback on failure. PostgreSQL stores no raw CSV blob; the archive holds the raw file.
+
+M5 consumes the validated M4 `ETLResult` directly and intentionally maps all 69 canonical columns into 12 normalized analytics tables. One batch uses one atomic database transaction with psycopg COPY into transaction-scoped temporary tables, set-based merges, conservative master enrichment, immutable facts, conflict and FK validation, reconciliation, and successful-run idempotency. Permanent staging tables are not used.
 
 ### 12.4 Analytical Query Contracts
 
@@ -355,7 +361,7 @@ SHA-256 is the canonical content identity.
 - Concurrent attempts to register the same checksum must converge on one canonical file.
 - A deliberate replay is an explicit run linked to the prior run; it is never inferred from a duplicate event.
 
-Every receipt and replay attempt remains traceable by `ingestion_run_id`, even when content is duplicate, rejected, or failed. Production loading must also be idempotent so a retry cannot duplicate analytical records.
+Every receipt and replay attempt remains traceable by `ingestion_run_id`, even when content is duplicate, rejected, or failed. M5 production loading is idempotent so a retry cannot duplicate analytical records.
 
 ## 14. KPI Requirements
 
@@ -439,7 +445,7 @@ RECEIVED
 
 Terminal or error states are `DUPLICATE`, `REJECTED`, and `FAILED`.
 
-M1-M3 implement receipt-level `RECEIVED`, `DUPLICATE`, `REJECTED`, and `FAILED`. M4 implements `VALIDATING`, `TRANSFORMING`, and ETL reconciliation. `LOADING`, load reconciliation, and `ANALYTICS_READY` remain future work; `AI_PENDING` arrives with M8, and full transition orchestration and final completion semantics arrive with M9.
+M1-M3 implement receipt-level `RECEIVED`, `DUPLICATE`, `REJECTED`, and `FAILED`. M4 implements `VALIDATING`, `TRANSFORMING`, and ETL reconciliation. M5 implements `TRANSFORMING -> LOADING -> ANALYTICS_READY` and load reconciliation. `AI_PENDING` arrives with M8, while full transition orchestration and final `COMPLETED` semantics remain future M9 work.
 
 State transitions must be durable, timestamped, monotonic for a normal attempt, and safe to resume. A deterministic validation rejection is not retried as a transient technical failure.
 
@@ -532,13 +538,15 @@ Scope: CSV schema and type validation, Pandera, deterministic conversion, missin
 
 ### M5 - PostgreSQL Data Loading
 
-**Status: NOT STARTED / NEXT**
+**Status: COMPLETE**
 
 Scope: accepted DataFrame normalization, dimensions, facts, transactional bulk load, upsert policy, run reconciliation, and idempotent database loading.
 
+Verified baseline: commit `ed22d3db3c68cf2f52d7a4578472f1042fd57faa`; Alembic revision `c8f2a1d4e6b7`.
+
 ### M6 - KPI Engine
 
-**Status: NOT STARTED**
+**Status: NOT STARTED / NEXT**
 
 Scope: validated SQL/Python KPI layer, formula tests, KPI views, period comparisons, and drill-downs.
 
