@@ -39,6 +39,13 @@ EXPECTED_TABLES = {
     },
 }
 
+EXPECTED_M6_VIEWS = {
+    "vw_production_performance",
+    "vw_inventory_health",
+    "vw_delivery_performance",
+    "vw_freight_cost_analysis",
+}
+
 
 @pytest.fixture(scope="session")
 def db_engine() -> Iterator[Engine]:
@@ -298,6 +305,11 @@ def test_migration_created_expected_schemas_and_tables(db_engine: Engine) -> Non
     assert {"ops", "analytics"} <= set(inspector.get_schema_names())
     for schema, expected in EXPECTED_TABLES.items():
         assert set(inspector.get_table_names(schema=schema)) == expected
+
+
+def test_m6_migration_created_exact_analytical_views(db_engine: Engine) -> None:
+    inspector = inspect(db_engine)
+    assert set(inspector.get_view_names(schema="analytics")) == EXPECTED_M6_VIEWS
 
 
 def test_database_constraints_and_indexes_exist(db_engine: Engine) -> None:
