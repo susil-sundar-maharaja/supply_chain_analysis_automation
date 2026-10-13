@@ -1,6 +1,6 @@
 # Supply Chain Analysis Automation
 
-Folder-only, zero-touch B2B manufacturing analytics automation. A user drops a CSV into `data/inbox/`; the system detects and stabilizes it, validates file-level requirements, calculates SHA-256, prevents duplicate ingestion, archives the immutable source, and registers an ingestion run for downstream processing.
+Folder-only B2B manufacturing analytics project. A user drops a CSV into `data/inbox/`; the implemented intake stage detects and stabilizes it, validates file-level requirements, calculates SHA-256, prevents duplicate ingestion, archives the immutable source, and registers an ingestion run for downstream processing.
 
 The canonical product and implementation specification is [B2B_Manufacturing_Supply_Chain_Automation_PRD.md](B2B_Manufacturing_Supply_Chain_Automation_PRD.md). It defines the final ten-milestone roadmap.
 
@@ -21,9 +21,11 @@ The canonical product and implementation specification is [B2B_Manufacturing_Sup
 - M4 - ETL and Data Quality: complete.
 - M5 - PostgreSQL Data Loading: complete.
 - M6 - KPI Engine: complete; 20 canonical KPIs and four PostgreSQL analytical views.
-- M7 - Streamlit Dashboard: next; not started.
+- M7 - Streamlit Dashboard: complete; seven functional pages and an AI Insights placeholder.
+- M8 - AI Insights: next; not started.
+- M9 - End-to-End Automation and M10 - Hardening & Interview Demo: not started.
 
-M1-M5 implement the project foundation, PostgreSQL schema, monitored-folder ingestion, deterministic ETL/data quality, and normalized relational loading. M5 consumes the validated `ETLResult` directly and loads 12 analytics tables through PostgreSQL COPY, transaction-scoped temporary tables, and set-based merges with atomicity, reconciliation, and successful-run idempotency. M6 provides 20 canonical KPIs through PostgreSQL-side aggregation, four analytical views, and a typed query service for filters, trends, supported breakdowns, and period comparisons. M7 must consume these M6 contracts; the dashboard, AI, and full end-to-end orchestration are not implemented.
+M1-M5 implement the project foundation, PostgreSQL schema, monitored-folder ingestion, deterministic ETL/data quality, and normalized relational loading. M5 consumes the validated `ETLResult` directly and loads 12 analytics tables through PostgreSQL COPY, transaction-scoped temporary tables, and set-based merges with atomicity, reconciliation, and successful-run idempotency. M6 provides 20 canonical KPIs through PostgreSQL-side aggregation, four analytical views, and a typed query service for filters, trends, supported breakdowns, and period comparisons. M7 presents those M6 results through Streamlit; AI insights and full end-to-end orchestration remain future work.
 
 ## Architecture
 
@@ -37,11 +39,19 @@ data/inbox
   -> ETL and Data Quality
   -> PostgreSQL relational loading
   -> M6 PostgreSQL KPI Engine
-  -> future M7 dashboard
-  -> future AI
+  -> M7 Streamlit dashboard
+  -> future M8 Groq AI insights
 ```
 
-PostgreSQL uses the `ops` schema for ingestion and data-quality traceability and the `analytics` schema for normalized manufacturing supply-chain records. Application objects are schema-qualified; Alembic keeps its version table in `public`.
+These implemented components are not yet connected by the full M9 automation workflow; M10 hardening and demo work also remain future milestones. PostgreSQL uses the `ops` schema for ingestion and data-quality traceability and the `analytics` schema for normalized manufacturing supply-chain records. Application objects are schema-qualified; Alembic keeps its version table in `public`.
+
+## Dashboard
+
+The eight navigation entries are Executive Overview, Manufacturing, Inventory, Delivery & Freight, Customer & Product, Data Quality, AI Insights, and Run History. Seven pages are functional; AI Insights is an M8 placeholder. M7 reads M6 `KPIService` results for business KPIs and uses read-only PostgreSQL queries for operational evidence.
+
+```powershell
+.\.venv\Scripts\python.exe -m streamlit run src/supply_chain_analytics/dashboard/app.py
+```
 
 ## Setup
 

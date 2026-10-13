@@ -1,6 +1,6 @@
 # Dashboard Design System
 
-This document specifies the future Streamlit dashboard's visual and interaction system. It does not authorize UI implementation, custom CSS, or dependency changes.
+This document specifies the implemented M7 Streamlit dashboard's visual and interaction system. It does not authorize UI implementation, custom CSS, or dependency changes.
 
 ## 1. Design Goals
 

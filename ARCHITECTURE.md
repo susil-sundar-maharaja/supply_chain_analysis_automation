@@ -6,9 +6,9 @@ This document describes how technical components connect, where data is owned, a
 
 ## 2. Architecture Status Legend
 
-- **IMPLEMENTED:** Present in the verified M1-M6 baseline.
-- **NEXT:** Approved M7 boundary, not implemented.
-- **PLANNED:** Approved M8+ architecture, not implemented.
+- **IMPLEMENTED:** Present in the verified M1-M7 baseline.
+- **NEXT:** Approved M8 AI Insights boundary, not implemented.
+- **PLANNED:** M9 end-to-end automation and M10 hardening/demo, not implemented.
 
 ## 3. System Context
 
@@ -21,15 +21,16 @@ flowchart LR
     A --> P[(PostgreSQL)]
     P --> V[M6 row-safe analytical views - IMPLEMENTED]
     V --> K[M6 KPI/query service - IMPLEMENTED]
-    K --> S[Streamlit and Plotly dashboard - M7 NEXT]
-    P --> G[Curated aggregate context - PLANNED]
-    G --> R[Groq AI service - PLANNED]
+    K --> S[Streamlit and Plotly dashboard - M7 IMPLEMENTED]
+    P -->|ops read-only| S
+    K --> G[Curated aggregate context - M8 NEXT]
+    G --> R[Groq AI service - M8 NEXT]
     R --> S
 ```
 
 ## 4. End-to-End Architecture
 
-Processing is implemented through immutable archive, run registration, ETL/DQ, normalized PostgreSQL business loading, and the read-only M6 KPI layer. The M7 dashboard and downstream AI consumer are not implemented.
+Implemented components extend from immutable archive and run registration through ETL/DQ, normalized PostgreSQL loading, the read-only M6 KPI layer, and the M7 dashboard. Full cross-stage automation remains M9 work; the downstream AI consumer remains M8 work, and M10 hardening/demo is planned.
 
 ```mermaid
 flowchart LR
@@ -43,10 +44,11 @@ flowchart LR
     E --> T[Accepted validated ETLResult - IMPLEMENTED]
     T --> L[Relational loader - IMPLEMENTED]
     L --> P[(PostgreSQL analytics - IMPLEMENTED)]
-    P --> V[M6 row-safe analytical views - IMPLEMENTED]
-    V --> K[KPI/query service - IMPLEMENTED]
-    K --> D[Streamlit and Plotly - M7 NEXT]
-    K --> G[Optional Groq AI insights - PLANNED]
+    P --> AV[M6 row-safe analytical views - IMPLEMENTED]
+    AV --> K[KPI/query service - IMPLEMENTED]
+    K --> D[Streamlit and Plotly - M7 IMPLEMENTED]
+    P -->|ops read-only| D
+    K --> G[Optional Groq AI insights - M8 NEXT]
     G --> D
 ```
 
@@ -59,7 +61,7 @@ flowchart LR
 - **KPI outputs:** Deterministic derived analytical contracts own formulas, denominators, exclusions, and drill-down reconciliation.
 - **AI output:** Advisory derived content only; it cannot modify authoritative data or replace deterministic KPIs.
 
-## 6. Current Implemented Architecture - M1 to M6
+## 6. Current Implemented Architecture - M1 to M7
 
 **IMPLEMENTED:** Typed settings resolve project-relative paths and protect the database URL as a secret. Standard logging writes structured context to console and rotating local files with basic credential redaction. The database layer provides a lazy PostgreSQL engine, SQLAlchemy Core metadata, schema-qualified tables, Alembic migrations, and a connection smoke test.
 
@@ -70,6 +72,8 @@ M4 reads an immutable archived CSV, validates and transforms it deterministicall
 M5 consumes the validated `ETLResult`, maps all 69 canonical columns into 12 normalized analytics tables, and loads them through transaction-scoped temporary tables, psycopg COPY, and set-based PostgreSQL merges. Conservative master merging, immutable facts, conflict and FK validation, per-table reconciliation, and successful-run idempotency execute inside one atomic batch transaction.
 
 M6 adds 20 canonical KPI contracts over PostgreSQL using parameterized SQLAlchemy aggregate queries and four row-safe analytical views: `analytics.vw_production_performance`, `analytics.vw_inventory_health`, `analytics.vw_delivery_performance`, and `analytics.vw_freight_cost_analysis`. Immutable filters/results support trends, supported breakdowns, and previous-period comparisons, with filter validation. KPI calculations aggregate in PostgreSQL; M6 does not use pandas full-table KPI computation or duplicate formulas in UI code. Weighted ratios use ratio-of-sums, and service metrics preserve order-line grain across split shipments. KPI-specific business dates and eligibility are defined in the PRD. M6 is read-only and leaves `ANALYTICS_READY` unchanged; it does not render a dashboard, call AI, or provide full end-to-end orchestration.
+
+M7 presents M6 results through an eight-entry Streamlit dashboard. Its AI Insights entry is a placeholder for M8; M7 adds no database migration or AI generation.
 
 ## 7. Folder Ingestion Architecture
 
@@ -198,11 +202,13 @@ At the M5 boundary, `ANALYTICS_READY` meant normalized relational data was ready
 
 M6 owns twenty deterministic KPI formulas, parameterized SQLAlchemy queries with PostgreSQL-side aggregation, and four row-safe analytical views: `analytics.vw_production_performance`, `analytics.vw_inventory_health`, `analytics.vw_delivery_performance`, and `analytics.vw_freight_cost_analysis`. Immutable filter/result contracts support filters, trends, supported breakdowns, and previous-period comparisons, with filter validation. No pandas full-table KPI computation is used. Critical service metrics use split-shipment-safe order-line grain; six weighted ratio-of-sums KPIs are Production Attainment, Good Yield, Defect Rate, Damage, Freight Cost/kg, and Vehicle Utilization. KPI-specific date basis, eligibility, exclusions, and units are defined in the PRD. M6 is read-only and leaves `ANALYTICS_READY` unchanged. M7 must consume these contracts, not query raw tables to recalculate or duplicate KPI formulas.
 
-## 14. M7 - Dashboard Architecture [NEXT]
+## 14. M7 - Dashboard Architecture [IMPLEMENTED]
 
-Streamlit and Plotly depend on the M6 KPI service/query layer for business KPI values, while querying PostgreSQL for run history and DQ evidence as appropriate. Pages never reread the raw CSV or independently recalculate KPIs. Refresh and caching follow durable run state so incomplete or failed processing cannot masquerade as current successful data.
+`src/supply_chain_analytics/dashboard/app.py` is the Streamlit entrypoint; `dashboard/pages/` contains eight pages selected through native Streamlit sidebar navigation. Seven analytical/operational pages are functional, while AI Insights remains an M8 placeholder. Shared `state.py` builds page-appropriate M6 filters from session state; `components.py` renders KPI cards, Plotly charts, tables, empty states, and sanitized errors.
 
-## 15. M8 - AI Insights Architecture [PLANNED]
+Shared `queries.py` delegates business KPIs, trends, and breakdowns to M6 `KPIService`. It also makes bounded, page-scoped, read-only PostgreSQL queries for filter options, Data Quality evidence, run history, and freshness; pages do not reread raw CSV or recalculate KPI formulas. Resource caches hold the engine and KPI service, while data caches use 30–300-second TTLs. Manual refresh clears the data cache and reruns the page. `ANALYTICS_READY` is the successful-load boundary even if `completed_at` is null; a newer incomplete or failed run is shown as stale without mislabeling `received_at` as completion. Presentation remains responsive. M7 introduced no migration; Alembic head remains `f6a7b8c9d0e1`.
+
+## 15. M8 - AI Insights Architecture [NEXT]
 
 M8 builds bounded context from curated KPI aggregates, deltas, anomaly summaries, and DQ caveats. Groq `openai/gpt-oss-20b` returns a structured advisory response associated with a run. AI is downstream of deterministic analytics, cannot mutate authoritative data, and may fail without blocking ETL, PostgreSQL, KPI, or dashboard availability.
 
@@ -265,7 +271,7 @@ scripts/                 protected dataset generator and utilities
 src/supply_chain_analytics/
   ai/                    planned AI boundary
   config/                implemented typed settings
-  dashboard/             M7 dashboard boundary; not implemented
+  dashboard/             implemented M7 Streamlit pages, queries, state, and components
   database/              implemented connection and schema metadata
   etl/                   implemented M4 parsing, validation, DQ, reconciliation, and handoff
   ingestion/             implemented M3 folder ingestion

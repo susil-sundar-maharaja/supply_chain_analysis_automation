@@ -36,8 +36,8 @@ If these sources conflict, do not guess. Stop after inspection and report the co
 | Alembic | Reviewed schema migrations | Installed/current |
 | watchdog | Monitored-folder events | Installed/current |
 | scikit-learn | Optional advisory anomaly scoring only | Approved for later use; not currently installed |
-| Streamlit | Dashboard UI | Approved for M7; not currently installed |
-| Plotly | Interactive dashboard charts | Approved for M7; not currently installed |
+| Streamlit | Dashboard UI | Installed/current: 1.65.0 (allowed range `>=1.65,<1.66`) |
+| Plotly | Interactive dashboard charts | Installed/current: 7.1.0 (allowed range `>=7.1,<7.2`) |
 | pydantic-settings | Typed configuration | Installed/current |
 | python-dotenv | Local environment loading | Installed/current |
 | tenacity | Bounded transient retry | Installed/current |

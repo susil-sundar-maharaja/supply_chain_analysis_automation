@@ -21,12 +21,12 @@ Current source code, current migrations, and the canonical project specification
 | M4 — ETL & Data Quality | COMPLETE |
 | M5 — PostgreSQL Data Loading | COMPLETE |
 | M6 — KPI Engine | COMPLETE |
-| M7 — Streamlit Dashboard | NOT STARTED / NEXT |
-| M8 — AI Insights | NOT STARTED |
+| M7 — Streamlit Dashboard | COMPLETE |
+| M8 — AI Insights | NOT STARTED / NEXT |
 | M9 — End-to-End Automation | NOT STARTED |
 | M10 — Hardening & Interview Demo | NOT STARTED |
 
-**Current next milestone:** M7 — Streamlit Dashboard.
+**Current next milestone:** M8 — AI Insights.
 
 ## M1 — Project Foundation
 
@@ -357,13 +357,37 @@ Provide a deterministic PostgreSQL-backed KPI/query layer for future dashboard a
 
 M7 must consume M6's KPI service/query contracts; it must not independently reimplement KPI formulas. M6 does not implement a Streamlit UI, dashboard layout/CSS, Data Quality dashboard presentation, AI insights, or M9 orchestration.
 
+## M7 — Streamlit Dashboard — COMPLETE
+
+### Status and Commits
+
+- **Status:** COMPLETE
+- **Implementation commit:** `acad75694ff5f776d74401e10da9e89c5855949a`
+- **Supporting M4 compatibility commit:** `adfe4658705d6827b71906645f5f1798216327e7` (nullable PyArrow strings; separate from M7 dashboard business functionality)
+- **Alembic head:** `f6a7b8c9d0e1`; M7 introduced no migration.
+
+### Objective
+
+Provide a read-only Streamlit presentation layer consuming the verified M6 `KPIService` and bounded PostgreSQL operational queries.
+
+### Implemented
+
+- Streamlit 1.65.0 provides eight-page navigation: seven functional analytical/operational pages and an AI Insights placeholder for M8. Plotly 7.1.0 provides interactive charts.
+- M6 `KPIService` supplies canonical KPI values, trends, and breakdowns; reusable KPI cards, charts, and supporting tables present them without duplicating formulas.
+- Shared and domain-specific filters persist in session state. Resource/data caching and manual refresh support controlled requery.
+- Read-only operational queries supply Data Quality evidence, run history, and analytical freshness. No-load, legitimate-zero, filtered-empty, and stale states remain distinct.
+- Inventory discloses its `order_date_proxy` date basis; freight uses neutral units; operational timestamps use UTC where applicable. Errors are sanitized and layouts are responsive.
+
+### Verification and Boundary
+
+- Full regression suite: 216 passed, 5 intentional skips, 0 failures. Official M7 100,000-row test: 1 passed in 290.05 seconds.
+- Populated visual review passed across all eight pages at 1440px, 1024px, and 390px. The temporary 4,000-row dataset was loaded, reviewed, and cleaned; all 16 relevant tables were empty afterward, all four M6 views remained, and Alembic head was `f6a7b8c9d0e1`.
+- The native Streamlit mobile sidebar may remain open after navigation until manually closed; this is a minor, nonblocking limitation.
+- AI generation and full end-to-end orchestration remain M8 and M9 work respectively.
+
 ## Remaining Roadmap
 
-### M7 — Streamlit Dashboard — NOT STARTED / NEXT
-
-Build the PostgreSQL-backed interactive analytics dashboard according to [DESIGN.md](DESIGN.md).
-
-### M8 — AI Insights — NOT STARTED
+### M8 — AI Insights — NOT STARTED / NEXT
 
 Add non-authoritative structured operational insights using Groq and `openai/gpt-oss-20b` over curated analytical summaries.
 
@@ -398,6 +422,7 @@ Validate 100,000-row performance, failure recovery, security, documentation, res
 | M4 | `b262780` | 109 passed, 1 skipped | No migration; Alembic check passed | Passed | Clean |
 | M5 | `ed22d3d` | 139 passed, 2 skipped | `c8f2a1d4e6b7`; upgrade, downgrade, re-upgrade and check passed | Passed | Clean |
 | M6 | `5b25a6c` | 169 passed, 3 skipped; 100K: 2 passed | `f6a7b8c9d0e1`; Alembic check passed | Passed | Clean |
+| M7 | `acad756` | 216 passed, 5 intentional skips; 100K: 1 passed; populated visual review passed | No new migration; head `f6a7b8c9d0e1`; four M6 views preserved | Passed | Clean |
 
 These are historical verified milestone baselines and were not rerun solely for creation of `MILESTONES.md`. The M4 opt-in full 100,000-row ETL test and the M5 opt-in full 100,000-row loading test were executed separately and passed.
 

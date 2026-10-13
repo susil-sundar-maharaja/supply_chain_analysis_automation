@@ -11,8 +11,8 @@
 | Canonical format | Markdown |
 | Status | Active implementation source of truth |
 | Architecture version | Folder-only ingestion architecture |
-| Current delivery status | M1-M6 complete; M7 not started / next |
-| Latest verified baseline | `5b25a6c669831441c722ffeaf0ef9567fb835b09` |
+| Current delivery status | M1-M7 complete; M8 not started / next |
+| Latest implementation baseline | `acad75694ff5f776d74401e10da9e89c5855949a` |
 | Current Alembic revision | `f6a7b8c9d0e1` |
 
 This document is the single canonical product and implementation specification. Earlier PRDs that included email or Gmail ingestion are superseded and are not part of the active repository documentation set.
@@ -405,7 +405,7 @@ The Streamlit dashboard requires eight pages:
 7. AI Insights.
 8. Run History.
 
-Global filters are date, plant, warehouse, customer, product category, and carrier where applicable. M7 consumes M6 KPI/filter/trend/breakdown/period-comparison service contracts for KPI values; it must not independently query raw business tables to recalculate or duplicate KPI formulas. It may query PostgreSQL for run history and operational DQ evidence. Pages must not reread raw CSV. The latest-run state should refresh or requery without rebuilding the application. Charts require usable hover values and supporting drill-down tables. AI-generated numbers cannot replace database-computed KPIs.
+M7 implements seven functional pages; AI Insights is a placeholder until M8. Global filters are date, plant, warehouse, customer, product category, and carrier where applicable. In the current dashboard, date, customer, and product category are shared across business pages, while plant, warehouse, and carrier controls appear on applicable domain pages. M7 consumes M6 KPI/filter/trend/breakdown/period-comparison service contracts for KPI values; it must not independently query raw business tables to recalculate or duplicate KPI formulas. Its direct PostgreSQL queries outside the M6 service are limited to bounded operational run/DQ evidence, freshness, and filter options. Pages must not reread raw CSV. The latest-run state can requery through cache expiry or manual refresh without rebuilding the application. Charts require usable hover values and supporting drill-down tables. AI-generated numbers cannot replace database-computed KPIs.
 
 ## 16. AI Insights
 
@@ -557,13 +557,13 @@ Scope delivered: twenty canonical KPI contracts, four PostgreSQL analytical view
 
 ### M7 - Streamlit Dashboard
 
-**Status: NOT STARTED / NEXT**
+**Status: COMPLETE**
 
-Scope: eight dashboard pages, filters, PostgreSQL-backed charts, DQ monitoring, run history, and automatic refresh/requery.
+Scope delivered: eight navigation entries with seven functional pages and an M8 AI placeholder; M6-backed KPI cards, charts, and tables; shared and domain-specific filters; bounded read-only operational DQ/run-history queries; data caching and manual refresh. No M7 PostgreSQL migration. Verified baseline: commit `acad75694ff5f776d74401e10da9e89c5855949a`; Alembic head `f6a7b8c9d0e1`.
 
 ### M8 - AI Insights
 
-**Status: NOT STARTED**
+**Status: NOT STARTED / NEXT**
 
 Scope: Groq client, `openai/gpt-oss-20b`, curated aggregate payload, structured prompts/output, retry/cache, persisted insight metadata, and nonblocking failure.
 

@@ -10,11 +10,11 @@ This project automates B2B manufacturing supply-chain analysis from a folder-del
 - Root: `E:\python\supply_chain_analysis_automation`
 - Canonical PRD: `B2B_Manufacturing_Supply_Chain_Automation_PRD.md`
 - Roadmap: 10 milestones
-- Current status: M1-M6 complete; M7 Streamlit Dashboard is next and not started
-- Latest verified baseline: M6 commit `5b25a6c669831441c722ffeaf0ef9567fb835b09`; Alembic revision `f6a7b8c9d0e1`
+- Current status: M1-M7 complete; M8 AI Insights is next and not started
+- Latest implementation baseline: M7 commit `acad75694ff5f776d74401e10da9e89c5855949a`; Alembic revision `f6a7b8c9d0e1`
 - Supporting security baseline: `318d9d424888097efdd212130f4f544182260a81` (credential-output hardening; separate from M6 KPI logic)
 
-M6 owns KPI formulas, analytical views, filter contracts, trend/breakdown queries, and period comparisons. M7 must consume those service/query contracts and must not independently reimplement KPI formulas. Completing M6 does not authorize starting M7; follow the milestone approval workflow below.
+M6 owns deterministic KPI formulas, analytical views, filter contracts, trend/breakdown queries, and period comparisons. M7 owns dashboard presentation, navigation, charts, filters, and read-only operational displays; it consumes M6 contracts without duplicating KPI formulas. M8 will own advisory AI-generated insights from verified KPI and business evidence; it must not recalculate KPIs, mutate business data, or present AI output as authoritative. Completing M7 does not authorize starting M8; follow the milestone approval workflow below.
 
 ## Required Reading Before Coding
 
