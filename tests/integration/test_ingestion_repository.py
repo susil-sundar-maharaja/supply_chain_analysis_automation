@@ -13,11 +13,13 @@ from supply_chain_analytics.database.connection import create_database_engine
 from supply_chain_analytics.config.settings import Settings
 from supply_chain_analytics.ingestion.repository import IngestionRepository
 from supply_chain_analytics.ingestion.service import IngestionService
+from tests.integration._database import require_integration_database
 
 
 @pytest.fixture(scope="module")
 def ingestion_engine() -> Iterator[Engine]:
     engine = create_database_engine()
+    require_integration_database(engine)
     yield engine
     with engine.begin() as connection:
         connection.execute(

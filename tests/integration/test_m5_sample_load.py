@@ -16,6 +16,7 @@ from supply_chain_analytics.database.connection import create_database_engine
 from supply_chain_analytics.etl.pipeline import ETLPipeline
 from supply_chain_analytics.etl.repository import ETLRepository
 from supply_chain_analytics.loading import DataLoader
+from tests.integration._database import require_integration_database
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -42,6 +43,7 @@ ANALYTICS_TABLES = (
 )
 def test_m4_to_m5_100k_load_idempotency_fk_and_cleanup() -> None:
     engine = create_database_engine()
+    require_integration_database(engine)
     run_id, file_id = uuid4(), uuid4()
     try:
         with engine.connect() as connection:

@@ -8,13 +8,17 @@ from typing import Any
 
 from sqlalchemy import create_engine
 from sqlalchemy.engine import Engine, make_url
-from sqlalchemy.exc import ArgumentError
+from sqlalchemy.exc import ArgumentError, SQLAlchemyError
 
 from supply_chain_analytics.config.settings import Settings, get_settings
 
 
 class DatabaseConfigurationError(RuntimeError):
     """Raised when database settings cannot create a PostgreSQL engine."""
+
+
+class DatabaseConnectionError(RuntimeError):
+    """Raised without driver details when an initial database connection fails."""
 
 
 def _normalize_postgresql_url(database_url: str) -> str:
@@ -25,10 +29,10 @@ def _normalize_postgresql_url(database_url: str) -> str:
 
     try:
         parsed = make_url(database_url)
-    except ArgumentError as exc:
+    except ArgumentError:
         raise DatabaseConfigurationError(
             "DATABASE_URL is not a valid SQLAlchemy database URL."
-        ) from exc
+        ) from None
 
     if parsed.drivername != "postgresql+psycopg":
         raise DatabaseConfigurationError(
@@ -52,17 +56,26 @@ def create_database_engine(
     normalized_url = _normalize_postgresql_url(database_url.strip())
     options: dict[str, Any] = {"pool_pre_ping": True}
     options.update(engine_options)
+    options["hide_parameters"] = True
     try:
         return create_engine(normalized_url, **options)
-    except (ArgumentError, ModuleNotFoundError) as exc:
+    except (ArgumentError, ModuleNotFoundError):
         raise DatabaseConfigurationError(
             "Unable to create the PostgreSQL engine from DATABASE_URL."
-        ) from exc
+        ) from None
 
 
 @contextmanager
 def database_connection(engine: Engine) -> Iterator[Any]:
     """Yield one connection and guarantee closure through SQLAlchemy."""
-    with engine.connect() as connection:
+    try:
+        connection = engine.connect()
+    except SQLAlchemyError:
+        raise DatabaseConnectionError(
+            "PostgreSQL database is unavailable."
+        ) from None
+    try:
         yield connection
+    finally:
+        connection.close()
 

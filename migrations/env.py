@@ -7,7 +7,10 @@ from logging.config import fileConfig
 from alembic import context
 
 from supply_chain_analytics.config.settings import get_settings
-from supply_chain_analytics.database.connection import create_database_engine
+from supply_chain_analytics.database.connection import (
+    create_database_engine,
+    database_connection,
+)
 from supply_chain_analytics.database.metadata import metadata
 from supply_chain_analytics.database import tables as _tables  # noqa: F401
 
@@ -40,7 +43,7 @@ def run_migrations_online() -> None:
     """Run migrations using the existing engine factory."""
     engine = create_database_engine()
     try:
-        with engine.connect() as connection:
+        with database_connection(engine) as connection:
             context.configure(
                 connection=connection,
                 target_metadata=target_metadata,

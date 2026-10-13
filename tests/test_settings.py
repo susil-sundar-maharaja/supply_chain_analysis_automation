@@ -16,6 +16,9 @@ from supply_chain_analytics.utils.logging_config import (
 )
 
 
+SENTINEL = "SENTINEL_DB_PASSWORD_DO_NOT_LEAK"
+
+
 SETTING_NAMES = (
     "DATABASE_URL",
     "LOG_LEVEL",
@@ -95,7 +98,7 @@ def test_dotenv_loading_uses_placeholders_safely(
     clear_settings_environment(monkeypatch)
     dotenv_file = tmp_path / ".env"
     dotenv_file.write_text(
-        "DATABASE_URL=postgresql+psycopg://demo:private-value@localhost/demo\n"
+        f"DATABASE_URL=postgresql+psycopg://demo:{SENTINEL}@localhost/demo\n"
         "LOG_LEVEL=WARNING\n",
         encoding="utf-8",
     )
@@ -104,8 +107,8 @@ def test_dotenv_loading_uses_placeholders_safely(
 
     assert settings.log_level == "WARNING"
     assert settings.require_database_url().endswith("@localhost/demo")
-    assert "private-value" not in repr(settings)
-    assert "private-value" not in str(settings.model_dump())
+    assert SENTINEL not in repr(settings)
+    assert SENTINEL not in str(settings.model_dump())
 
 
 def test_missing_database_url_fails_only_when_required(
@@ -155,6 +158,34 @@ def test_logging_writes_structured_context_to_file(tmp_path: Path) -> None:
         assert "component=test.component" in log_text
         assert "run_id=run-123" in log_text
         assert "message=batch processed" in log_text
+    finally:
+        for handler in list(root_logger.handlers):
+            if getattr(handler, "_supply_chain_handler", False):
+                root_logger.removeHandler(handler)
+                handler.close()
+
+
+def test_logging_redacts_message_arguments_and_exception_traceback(
+    tmp_path: Path,
+) -> None:
+    settings = Settings(_env_file=None, log_folder=tmp_path, log_level="INFO")
+    root_logger = configure_logging(settings, log_filename="redaction.log")
+
+    try:
+        try:
+            raise RuntimeError(f"password={SENTINEL}")
+        except RuntimeError:
+            logging.getLogger("test.security").exception(
+                "database=postgresql+psycopg://user:%s@localhost/example",
+                SENTINEL,
+            )
+        for handler in root_logger.handlers:
+            handler.flush()
+
+        rendered = (tmp_path / "redaction.log").read_text(encoding="utf-8")
+        assert SENTINEL not in rendered
+        assert "[REDACTED]" in rendered
+        assert "Traceback" in rendered
     finally:
         for handler in list(root_logger.handlers):
             if getattr(handler, "_supply_chain_handler", False):

@@ -13,6 +13,7 @@ from sqlalchemy.exc import DBAPIError, IntegrityError
 
 from supply_chain_analytics.database.connection import create_database_engine
 from supply_chain_analytics.database import tables
+from tests.integration._database import require_integration_database
 
 
 EXPECTED_TABLES = {
@@ -42,6 +43,7 @@ EXPECTED_TABLES = {
 @pytest.fixture(scope="session")
 def db_engine() -> Iterator[Engine]:
     engine = create_database_engine()
+    require_integration_database(engine)
     try:
         yield engine
     finally:

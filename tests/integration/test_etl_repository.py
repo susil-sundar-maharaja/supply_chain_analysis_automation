@@ -22,6 +22,7 @@ from supply_chain_analytics.etl.models import (
     Severity,
 )
 from supply_chain_analytics.etl.repository import ETLRepository
+from tests.integration._database import require_integration_database
 
 
 ANALYTICS_TABLES = (
@@ -43,6 +44,7 @@ ANALYTICS_TABLES = (
 @pytest.fixture(scope="module")
 def etl_engine() -> Iterator[Engine]:
     engine = create_database_engine()
+    require_integration_database(engine)
     yield engine
     engine.dispose()
 

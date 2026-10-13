@@ -15,22 +15,34 @@ LOG_FORMAT = (
     "run_id=%(run_id)s message=%(message)s"
 )
 
+_URL_CREDENTIALS = re.compile(
+    r"(postgres(?:ql)?(?:\+psycopg)?://)[^\s:@/]+:[^\s@/]+@"
+)
+_NAMED_SECRET = re.compile(
+    r"(?i)(['\"]?(?:password|passwd|api[_-]?key|access[_-]?token|oauth[_-]?token|secret|database_url)['\"]?\s*[:=]\s*)"
+    r"(['\"]?)[^'\"\s,;}\]]+(['\"]?)"
+)
+
+
+def _redact(value: str) -> str:
+    value = _URL_CREDENTIALS.sub(r"\1[REDACTED]@", value)
+    return _NAMED_SECRET.sub(r"\1[REDACTED]", value)
+
+
+class RedactingFormatter(logging.Formatter):
+    """Redact the final event, including formatted exception tracebacks."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        return _redact(super().format(record))
+
 
 class LoggingContextFilter(logging.Filter):
     """Supply a run ID and redact common credential formats defensively."""
 
-    _url_credentials = re.compile(r"(postgres(?:ql)?(?:\+psycopg)?://)[^\s:@/]+:[^\s@/]+@")
-    _named_secret = re.compile(
-        r"(?i)\b(password|passwd|api[_-]?key|access[_-]?token|oauth[_-]?token|secret)\s*[:=]\s*([^\s,;]+)"
-    )
-
     def filter(self, record: logging.LogRecord) -> bool:
         if not hasattr(record, "run_id"):
             record.run_id = "-"
-        message = record.getMessage()
-        message = self._url_credentials.sub(r"\1***:***@", message)
-        message = self._named_secret.sub(r"\1=***", message)
-        record.msg = message
+        record.msg = _redact(record.getMessage())
         record.args = ()
         return True
 
@@ -47,7 +59,7 @@ def configure_logging(
 
     root_logger = logging.getLogger()
     root_logger.setLevel(configured_settings.log_level)
-    formatter = logging.Formatter(LOG_FORMAT)
+    formatter = RedactingFormatter(LOG_FORMAT)
     context_filter = LoggingContextFilter()
 
     for handler in list(root_logger.handlers):

@@ -16,6 +16,7 @@ from supply_chain_analytics.etl.schemas import CANONICAL_COLUMNS, normalize_and_
 from supply_chain_analytics.loading import DataLoader, LoadConflictError, LoadContractError
 from supply_chain_analytics.loading.mapper import encode_database_value
 from supply_chain_analytics.loading.repository import LoadingRepository
+from tests.integration._database import require_integration_database
 
 
 ANALYTICS_FACTS_REVERSE = (
@@ -39,6 +40,7 @@ ANALYTICS_MASTERS = (
 @pytest.fixture(scope="module")
 def loading_engine() -> Iterator[Engine]:
     engine = create_database_engine()
+    require_integration_database(engine)
     yield engine
     engine.dispose()
 
