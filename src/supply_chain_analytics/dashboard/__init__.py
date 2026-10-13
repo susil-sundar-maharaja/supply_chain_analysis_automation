@@ -1,2 +1,1 @@
-"""Dashboard package placeholder for a later milestone."""
-
+"""Read-only Streamlit presentation layer for M6 and operational data."""

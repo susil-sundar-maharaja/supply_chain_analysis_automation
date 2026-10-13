@@ -16,7 +16,9 @@ dependencies = [
     "pydantic-settings",
     "SQLAlchemy",
     "psycopg[binary]",
+    "plotly>=7.1,<7.2",
     "python-dotenv",
+    "streamlit>=1.65,<1.66",
     "tenacity",
     "watchdog",
 ]

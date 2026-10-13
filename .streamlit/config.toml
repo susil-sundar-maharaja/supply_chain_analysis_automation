@@ -1,0 +1,21 @@
+[theme]
+base = "light"
+primaryColor = "#0F766E"
+backgroundColor = "#F5F7FA"
+secondaryBackgroundColor = "#FFFFFF"
+textColor = "#17202A"
+font = "Segoe UI, system-ui, -apple-system, BlinkMacSystemFont, Roboto, Arial, sans-serif"
+baseFontSize = 14
+headingFontSizes = ["32px", "24px", "20px", "16px", "14px", "12px"]
+headingFontWeights = [700, 700, 600, 600, 500, 500]
+baseRadius = "8px"
+borderColor = "#D6DCE4"
+chartCategoricalColors = ["#17324D", "#0F766E", "#3F6B8A"]
+
+[theme.sidebar]
+backgroundColor = "#17324D"
+secondaryBackgroundColor = "#1D3D57"
+textColor = "#FFFFFF"
+primaryColor = "#47B3A5"
+borderColor = "#3F6B8A"
+chartCategoricalColors = ["#FFFFFF", "#47B3A5", "#90AFC4"]

@@ -1,0 +1,259 @@
+from __future__ import annotations
+
+from pathlib import Path
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+from uuid import uuid4
+
+from streamlit.testing.v1 import AppTest
+
+from supply_chain_analytics.kpi import AnalyticsFilters, KPIBundle, KPIResult
+from supply_chain_analytics.dashboard.state import empty_filter_context
+
+APP_PATH = Path(__file__).resolve().parents[2] / "src" / "supply_chain_analytics" / "dashboard" / "app.py"
+
+
+PAGE_FILES = (
+    "executive.py",
+    "manufacturing.py",
+    "inventory.py",
+    "delivery_freight.py",
+    "customer_product.py",
+    "data_quality.py",
+    "ai_insights.py",
+    "run_history.py",
+)
+
+
+def test_entrypoint_and_all_eight_pages_load(dashboard_query_stubs) -> None:
+    app = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
+    assert not app.exception
+    assert app.title[0].value == "Executive Overview"
+
+    for filename in PAGE_FILES[1:]:
+        app.switch_page(f"pages/{filename}").run()
+        assert not app.exception, filename
+        if filename == "ai_insights.py":
+            assert any("introduced in M8" in element.value for element in app.info)
+
+
+def test_filter_apply_propagates_and_reset_clears_context(dashboard_query_stubs) -> None:
+    app = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
+    app.multiselect(key="filter_customers").select("C-1")
+    app.button(key="apply_filters").click().run()
+    assert not app.exception
+    filters = dashboard_query_stubs["executive_filters"][-1]
+    assert filters.customer_ids == ("C-1",)
+
+    app.button(key="reset_filters").click().run()
+    assert not app.exception
+    assert dashboard_query_stubs["executive_filters"][-1].customer_ids == ()
+
+
+def test_missing_database_state_is_sanitized(dashboard_query_stubs, monkeypatch) -> None:
+    from supply_chain_analytics.dashboard import queries
+    from supply_chain_analytics.database.connection import DatabaseConnectionError
+
+    secret = "postgresql://user:password@private-host/db"
+    def raise_database_error():
+        raise DatabaseConnectionError(secret)
+
+    monkeypatch.setattr(queries, "get_run_freshness", raise_database_error)
+    app = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
+    assert not app.exception
+    rendered = " ".join(item.value for item in app.error)
+    assert "PostgreSQL is unavailable" in rendered
+    assert secret not in rendered
+
+
+def _inventory_with_count(*, eligible_rows: int) -> KPIBundle:
+    count = KPIResult(
+        key="reorder_breach_count",
+        label="Reorder Breach Count",
+        value=Decimal("0"),
+        unit="count",
+        numerator=Decimal("0"),
+        denominator=Decimal(eligible_rows),
+        eligible_rows=eligible_rows,
+        excluded_rows=0,
+        date_unscoped_rows=0,
+        period_start=None,
+        period_end=None,
+        date_basis="order_date_proxy",
+    )
+    return KPIBundle("inventory", AnalyticsFilters(), (count,))
+
+
+def _successful_freshness(*, stale: bool = False) -> dict:
+    completed = datetime(2026, 1, 2, tzinfo=timezone.utc)
+    return {
+        "latest": {"status": "FAILED", "received_at": datetime(2026, 1, 3, tzinfo=timezone.utc)} if stale else None,
+        "last_successful": {"completed_at": completed},
+        "stale": stale,
+    }
+
+
+def test_inventory_no_load_zero_is_no_data_and_breakdown_explains_why(dashboard_query_stubs, monkeypatch) -> None:
+    from supply_chain_analytics.dashboard import queries
+    monkeypatch.setattr(queries, "get_inventory_kpis", lambda filters: _inventory_with_count(eligible_rows=0))
+
+    app = AppTest.from_file(str(APP_PATH), default_timeout=30).run().switch_page("pages/inventory.py").run()
+    assert not app.exception
+    assert any(item.value == "No data" for item in app.subheader)
+    assert any("No analytical data is available yet" in item.value for item in app.info)
+
+
+def test_inventory_loaded_legitimate_zero_remains_zero(dashboard_query_stubs, monkeypatch) -> None:
+    from supply_chain_analytics.dashboard import queries
+    monkeypatch.setattr(queries, "get_run_freshness", lambda: _successful_freshness())
+    monkeypatch.setattr(queries, "get_inventory_kpis", lambda filters: _inventory_with_count(eligible_rows=2))
+
+    app = AppTest.from_file(str(APP_PATH), default_timeout=30).run().switch_page("pages/inventory.py").run()
+    assert not app.exception
+    assert any(item.value == "0" for item in app.subheader)
+
+
+def test_inventory_loaded_filtered_no_eligible_records_shows_filter_empty_state(dashboard_query_stubs, monkeypatch) -> None:
+    from supply_chain_analytics.dashboard import queries
+    monkeypatch.setattr(queries, "get_run_freshness", lambda: _successful_freshness())
+    monkeypatch.setattr(queries, "get_inventory_kpis", lambda filters: _inventory_with_count(eligible_rows=0))
+
+    app = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
+    app.session_state["filter_context"] = {**empty_filter_context(), "customer_ids": ("C-1",)}
+    app.switch_page("pages/inventory.py").run()
+    assert not app.exception
+    assert any(item.value == "No data" for item in app.subheader)
+    assert any("No data matches the selected filters" in item.value for item in app.info)
+
+
+def test_no_load_trends_and_breakdowns_use_analytical_empty_message(dashboard_query_stubs) -> None:
+    app = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
+    assert not app.exception
+    assert sum("No analytical data is available yet" in item.value for item in app.info) >= 2
+    app.switch_page("pages/manufacturing.py").run()
+    assert not app.exception
+    assert sum("No analytical data is available yet" in item.value for item in app.info) >= 2
+
+
+def test_stale_run_keeps_successful_analytics_context(dashboard_query_stubs, monkeypatch) -> None:
+    from supply_chain_analytics.dashboard import queries
+    monkeypatch.setattr(queries, "get_run_freshness", lambda: _successful_freshness(stale=True))
+    monkeypatch.setattr(queries, "get_inventory_kpis", lambda filters: _inventory_with_count(eligible_rows=2))
+
+    app = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
+    assert any("newer run is incomplete or failed" in item.value for item in app.sidebar.warning)
+    app.switch_page("pages/inventory.py").run()
+    assert not app.exception
+    assert any(item.value == "0" for item in app.subheader)
+
+
+def test_kpi_cards_use_stretch_containers_in_existing_navigation(dashboard_query_stubs, monkeypatch) -> None:
+    import streamlit as st
+    from supply_chain_analytics.dashboard import components
+
+    calls = []
+    original = st.container
+
+    def recorded_container(*args, **kwargs):
+        calls.append(kwargs)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(components.st, "container", recorded_container)
+    app = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
+    assert not app.exception
+    assert sum(call.get("border") is True and call.get("height") == "stretch" for call in calls) == 8
+
+
+def test_kpi_cards_use_readable_two_column_rows(dashboard_query_stubs, monkeypatch) -> None:
+    import streamlit as st
+    from supply_chain_analytics.dashboard import components
+
+    calls = []
+    original = st.columns
+
+    def recorded_columns(spec, *args, **kwargs):
+        calls.append(spec)
+        return original(spec, *args, **kwargs)
+
+    monkeypatch.setattr(components.st, "columns", recorded_columns)
+    app = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
+    assert not app.exception
+    assert calls.count(2) >= 4
+    assert 4 not in calls
+
+
+def test_ready_run_without_completion_has_truthful_freshness(dashboard_query_stubs, monkeypatch) -> None:
+    from supply_chain_analytics.dashboard import queries
+
+    monkeypatch.setattr(queries, "get_run_freshness", lambda: {
+        "latest": {"status": "ANALYTICS_READY"},
+        "last_successful": {"completed_at": None},
+        "stale": False,
+    })
+    app = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
+    assert not app.exception
+    captions = " ".join(item.value for item in app.sidebar.caption)
+    assert "Analytics ready — completion time unavailable." in captions
+    assert "No successful analytics load" not in captions
+
+
+def test_ready_run_with_completion_shows_completion_time(dashboard_query_stubs, monkeypatch) -> None:
+    from supply_chain_analytics.dashboard import queries
+
+    completed = datetime(2026, 10, 13, 17, 30, tzinfo=timezone(timedelta(hours=5, minutes=30)))
+    monkeypatch.setattr(queries, "get_run_freshness", lambda: {
+        "latest": {"status": "ANALYTICS_READY"},
+        "last_successful": {"completed_at": completed},
+        "stale": False,
+    })
+    app = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
+    assert not app.exception
+    captions = " ".join(item.value for item in app.sidebar.caption)
+    assert "2026-10-13 12:00 UTC" in captions
+
+
+def test_dq_page_converts_received_time_before_utc_label(dashboard_query_stubs, monkeypatch) -> None:
+    from supply_chain_analytics.dashboard import queries
+
+    latest = {
+        "ingestion_run_id": uuid4(), "status": "ANALYTICS_READY",
+        "received_at": datetime(2026, 10, 13, 17, 30, tzinfo=timezone(timedelta(hours=5, minutes=30))),
+        "source_row_count": 1, "accepted_row_count": 1, "quarantined_row_count": 0,
+        "duplicate_row_count": 0, "warning_count": 0, "error_count": 0,
+    }
+    monkeypatch.setattr(queries, "get_run_freshness", lambda: {
+        "latest": latest, "last_successful": {"completed_at": None}, "stale": False,
+    })
+    app = AppTest.from_file(str(APP_PATH), default_timeout=30).run().switch_page("pages/data_quality.py").run()
+    assert not app.exception
+    assert any("Received: 2026-10-13 12:00 UTC" in item.value for item in app.markdown)
+
+
+def test_operational_empty_messages(dashboard_query_stubs) -> None:
+    app = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
+    app.switch_page("pages/run_history.py").run()
+    assert any(item.value == "No ingestion runs are available yet." for item in app.info)
+
+
+def test_latest_run_with_no_dq_events_uses_empty_event_message(dashboard_query_stubs, monkeypatch) -> None:
+    from supply_chain_analytics.dashboard import queries
+
+    latest = {
+        "ingestion_run_id": uuid4(),
+        "status": "ANALYTICS_READY",
+        "received_at": datetime(2026, 1, 2, tzinfo=timezone.utc),
+        "source_row_count": 2,
+        "accepted_row_count": 2,
+        "quarantined_row_count": 0,
+        "duplicate_row_count": 0,
+        "warning_count": 0,
+        "error_count": 0,
+    }
+    monkeypatch.setattr(
+        queries,
+        "get_run_freshness",
+        lambda: {"latest": latest, "last_successful": {"completed_at": latest["received_at"]}, "stale": False},
+    )
+    app = AppTest.from_file(str(APP_PATH), default_timeout=30).run().switch_page("pages/data_quality.py").run()
+    assert not app.exception
+    assert any(item.value == "No data-quality events found." for item in app.info)
