@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import pandas as pd
+import pytest
 
 from supply_chain_analytics.etl import quality as quality_module
 from supply_chain_analytics.etl.models import Action, ReasonCode
@@ -113,14 +114,43 @@ def test_derived_values_correct_with_09_hour_turnaround_and_uncapped_utilization
     )
 
 
-def test_delay_reason_is_preserved_and_flagged(raw_factory) -> None:
-    raw = raw_factory(1)
-    raw.loc[2, "actual_delivery_date"] = raw.loc[2, "promised_delivery_date"]
-    raw.loc[2, "delay_reason"] = "Carrier delay"
-    outcome = run_quality(raw)
+@pytest.mark.parametrize("string_storage", ["python", "pyarrow"])
+def test_delay_reason_is_preserved_and_flagged(
+    raw_factory, string_storage: str
+) -> None:
+    with pd.option_context("mode.string_storage", string_storage):
+        raw = raw_factory(1)
+        assert raw["delay_reason"].dtype.storage == string_storage
+        raw.loc[2, "actual_delivery_date"] = raw.loc[2, "promised_delivery_date"]
+        raw.loc[2, "delay_reason"] = "Carrier delay"
+        outcome = run_quality(raw)
+
     assert outcome.accepted_dataframe.at[2, "delay_reason"] == "Carrier delay"
     assert any(
-        event.rule_code == ReasonCode.DELAY_REASON_INCONSISTENT
+        event.field_name == "delay_reason"
+        and event.rule_code == ReasonCode.DELAY_REASON_INCONSISTENT
+        for event in outcome.dq_events
+    )
+
+
+@pytest.mark.parametrize("string_storage", ["python", "pyarrow"])
+def test_consistent_delay_reason_is_preserved_without_flag(
+    raw_factory, string_storage: str
+) -> None:
+    with pd.option_context("mode.string_storage", string_storage):
+        raw = raw_factory(1)
+        assert raw["delay_reason"].dtype.storage == string_storage
+        promised = pd.Timestamp(raw.loc[2, "promised_delivery_date"])
+        raw.loc[2, "actual_delivery_date"] = str(
+            promised + pd.Timedelta(days=1)
+        )[:10]
+        raw.loc[2, "delay_reason"] = "Carrier delay"
+        outcome = run_quality(raw)
+
+    assert outcome.accepted_dataframe.at[2, "delay_reason"] == "Carrier delay"
+    assert not any(
+        event.field_name == "delay_reason"
+        and event.rule_code == ReasonCode.DELAY_REASON_INCONSISTENT
         for event in outcome.dq_events
     )
 
@@ -343,9 +373,28 @@ def test_one_quarantine_preserves_raw_row_despite_multiple_events(raw_factory) -
     assert sum(event.source_row_number == 2 for event in outcome.dq_events) >= 2
 
 
-def test_optional_delay_reason_missing_does_not_quarantine(raw_factory) -> None:
-    raw = raw_factory(1)
-    raw.loc[2, "delay_reason"] = ""
-    outcome = run_quality(raw)
+@pytest.mark.parametrize("string_storage", ["python", "pyarrow"])
+@pytest.mark.parametrize("delivery_is_late", [False, True])
+def test_optional_delay_reason_missing_does_not_quarantine(
+    raw_factory, string_storage: str, delivery_is_late: bool
+) -> None:
+    with pd.option_context("mode.string_storage", string_storage):
+        raw = raw_factory(1)
+        assert raw["delay_reason"].dtype.storage == string_storage
+        if delivery_is_late:
+            promised = pd.Timestamp(raw.loc[2, "promised_delivery_date"])
+            raw.loc[2, "actual_delivery_date"] = str(
+                promised + pd.Timedelta(days=1)
+            )[:10]
+        else:
+            raw.loc[2, "actual_delivery_date"] = raw.loc[2, "promised_delivery_date"]
+        raw.loc[2, "delay_reason"] = ""
+        outcome = run_quality(raw)
+
     assert outcome.reconciliation.quarantined_rows == 0
+    assert not any(
+        event.field_name == "delay_reason"
+        and event.rule_code == ReasonCode.DELAY_REASON_INCONSISTENT
+        for event in outcome.dq_events
+    )
 

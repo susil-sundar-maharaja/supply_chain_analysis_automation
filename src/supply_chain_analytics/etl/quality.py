@@ -532,10 +532,17 @@ def evaluate_quality(
             )
         )
 
-    late_bad_reason = on_time.eq(False) & (
-        work["delay_reason"].isna() | work["delay_reason"].eq("No delay")
+    late_bad_reason = (
+        on_time.eq(False)
+        & work["delay_reason"].notna()
+        & work["delay_reason"].eq("No delay").fillna(False)
     )
-    ontime_bad_reason = on_time.eq(True) & work["delay_reason"].notna() & work["delay_reason"].ne("No delay")
+    delay_reason_is_not_default = work["delay_reason"].ne("No delay").fillna(False)
+    ontime_bad_reason = (
+        on_time.eq(True)
+        & work["delay_reason"].notna()
+        & delay_reason_is_not_default
+    )
     for row in sorted(set(_rows(late_bad_reason)) | set(_rows(ontime_bad_reason))):
         events.append(
             _event(
