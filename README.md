@@ -20,9 +20,10 @@ The canonical product and implementation specification is [B2B_Manufacturing_Sup
 - M3 - Folder Ingestion: complete.
 - M4 - ETL and Data Quality: complete.
 - M5 - PostgreSQL Data Loading: complete.
-- M6 - KPI Engine: next; not started.
+- M6 - KPI Engine: complete; 20 canonical KPIs and four PostgreSQL analytical views.
+- M7 - Streamlit Dashboard: next; not started.
 
-M1-M5 implement the project foundation, PostgreSQL schema, monitored-folder ingestion, deterministic ETL/data quality, and normalized relational loading. M5 consumes the validated `ETLResult` directly and loads 12 analytics tables through PostgreSQL COPY, transaction-scoped temporary tables, and set-based merges with atomicity, reconciliation, and successful-run idempotency. KPIs, dashboard, AI, and full end-to-end orchestration are not implemented.
+M1-M5 implement the project foundation, PostgreSQL schema, monitored-folder ingestion, deterministic ETL/data quality, and normalized relational loading. M5 consumes the validated `ETLResult` directly and loads 12 analytics tables through PostgreSQL COPY, transaction-scoped temporary tables, and set-based merges with atomicity, reconciliation, and successful-run idempotency. M6 provides 20 canonical KPIs through PostgreSQL-side aggregation, four analytical views, and a typed query service for filters, trends, supported breakdowns, and period comparisons. M7 must consume these M6 contracts; the dashboard, AI, and full end-to-end orchestration are not implemented.
 
 ## Architecture
 
@@ -35,8 +36,8 @@ data/inbox
   -> Ingestion run registration
   -> ETL and Data Quality
   -> PostgreSQL relational loading
-  -> future KPI Engine
-  -> future dashboard
+  -> M6 PostgreSQL KPI Engine
+  -> future M7 dashboard
   -> future AI
 ```
 

@@ -11,9 +11,9 @@
 | Canonical format | Markdown |
 | Status | Active implementation source of truth |
 | Architecture version | Folder-only ingestion architecture |
-| Current delivery status | M1-M5 complete; M6 not started / next |
-| Latest verified baseline | `ed22d3db3c68cf2f52d7a4578472f1042fd57faa` |
-| Current Alembic revision | `c8f2a1d4e6b7` |
+| Current delivery status | M1-M6 complete; M7 not started / next |
+| Latest verified baseline | `5b25a6c669831441c722ffeaf0ef9567fb835b09` |
+| Current Alembic revision | `f6a7b8c9d0e1` |
 
 This document is the single canonical product and implementation specification. Earlier PRDs that included email or Gmail ingestion are superseded and are not part of the active repository documentation set.
 
@@ -337,18 +337,14 @@ M5 consumes the validated M4 `ETLResult` directly and intentionally maps all 69 
 
 ### 12.4 Analytical Query Contracts
 
-The KPI and dashboard layers should consume controlled, validated SQL views or equivalent versioned query contracts rather than independently rebuilding critical formulas in each UI page. The still-valid planned view set is:
+The KPI and dashboard layers consume controlled PostgreSQL views and versioned service/query contracts rather than independently rebuilding critical formulas in UI pages. M6 installs exactly these four analytical views:
 
-- `vw_kpi_overview`
-- `vw_otif_trend`
-- `vw_production_performance`
-- `vw_inventory_health`
-- `vw_delivery_performance`
-- `vw_freight_cost_analysis`
-- `vw_carrier_performance`
-- `vw_data_quality_summary`
+- `analytics.vw_production_performance`
+- `analytics.vw_inventory_health`
+- `analytics.vw_delivery_performance`
+- `analytics.vw_freight_cost_analysis`
 
-M6 owns final view definitions, formulas, tests, and any evidence-based revisions to these names or boundaries.
+Previously proposed concepts such as `vw_kpi_overview`, `vw_otif_trend`, and `vw_carrier_performance` are fulfilled through parameterized M6 service/query contracts where applicable, not additional fixed views. Data-quality presentation remains separate from the M6 business KPI layer; M7 may query operational DQ evidence independently.
 
 ## 13. Idempotency and Replay
 
@@ -385,6 +381,15 @@ Required KPIs are:
 - Freight cost per kilogram.
 - Vehicle utilization percentage.
 
+M6 implements these twenty canonical metrics across service, production, inventory, delivery, freight, and vehicle utilization. Preserve these semantics in every consumer:
+
+- OTIF, on-time, and in-full use order-line grain across all shipments. Split shipments are aggregated per line; in-full uses total delivered quantity, and on-time compares the latest actual delivery with one consistent promised date. Conflicting promise dates or missing required actual dates exclude the line. Carrier filters use `EXISTS` semantics; carrier breakdown is unsupported for canonical service KPIs.
+- Production attainment is actual output divided by planned output. Schedule adherence passes when `actual_completion_date <= planned_completion_date`. Reorder breach is strictly `closing_stock < reorder_level`; equality is not a breach. Average delivery delay is the average of valid `delivery_delay_days`, including legitimate zero-day deliveries.
+- Six weighted ratio-of-sums KPIs are Production Attainment, Good Yield, Defect Rate, Damage, Freight Cost/kg, and Vehicle Utilization; Vehicle Utilization is capacity-weighted. Do not average row-level ratios. A zero denominator yields null/`None`; freight outputs remain currency-neutral (`currency` and `currency/kg`), with no assumed currency code.
+- Date bases are KPI-specific: promised delivery for service KPIs; actual completion for production attainment, schedule adherence, defects, yield, and downtime; `order_date_proxy` for inventory; actual delivery for transit, turnaround, delay, and damage; and pickup date for freight and utilization. `order_date_proxy` is explicitly not an inventory snapshot timestamp.
+
+The service returns immutable filter and KPI result contracts, and supports parameterized filters, trends, supported breakdowns, and previous-period comparisons. It reads PostgreSQL and does not mutate business records or change `ANALYTICS_READY`.
+
 Critical formulas must have unit tests against hand-calculated fixtures. Missing required inputs must be excluded and counted, never silently converted to zero. Rates must expose numerator, denominator, exclusion count, period, and filter context where relevant. Dashboard drill-down totals must reconcile with displayed KPI values.
 
 ## 15. Dashboard Requirements
@@ -400,7 +405,7 @@ The Streamlit dashboard requires eight pages:
 7. AI Insights.
 8. Run History.
 
-Global filters are date, plant, warehouse, customer, product category, and carrier where applicable. Pages must query PostgreSQL tables or approved KPI views and must not reread or calculate from the raw CSV. The latest-run state should refresh or requery without rebuilding the application. Charts require usable hover values and supporting drill-down tables. AI-generated numbers cannot replace database-computed KPIs.
+Global filters are date, plant, warehouse, customer, product category, and carrier where applicable. M7 consumes M6 KPI/filter/trend/breakdown/period-comparison service contracts for KPI values; it must not independently query raw business tables to recalculate or duplicate KPI formulas. It may query PostgreSQL for run history and operational DQ evidence. Pages must not reread raw CSV. The latest-run state should refresh or requery without rebuilding the application. Charts require usable hover values and supporting drill-down tables. AI-generated numbers cannot replace database-computed KPIs.
 
 ## 16. AI Insights
 
@@ -471,7 +476,7 @@ Major stages should expose timing or duration telemetry where practical, includi
 - **Migration tests:** upgrade from base, downgrade to base, current-head checks, and schema drift detection.
 - **DQ tests:** use the issue manifest solely as an oracle for the deliberately injected missing, outlier, and duplicate cases.
 - **KPI tests:** compare all critical formulas with hand-calculated records, including missing-value exclusions.
-- **Dashboard data-access tests:** prove queries use PostgreSQL and respect filters and run state.
+- **Dashboard data-access tests:** prove M7 consumes M6 KPI contracts, uses PostgreSQL for run/DQ data, and respects filters and run state; dashboard pages must not recalculate KPI formulas independently.
 - **AI tests:** mock provider responses, retries, structured output, caching, redaction, and nonblocking failure.
 - **End-to-end tests:** file drop through completed deterministic and optional stages.
 - **Failure and recovery tests:** locked/incomplete file, duplicate events, archive/database failure, interrupted processing, and restart.
@@ -546,13 +551,13 @@ Verified baseline: commit `ed22d3db3c68cf2f52d7a4578472f1042fd57faa`; Alembic re
 
 ### M6 - KPI Engine
 
-**Status: NOT STARTED / NEXT**
+**Status: COMPLETE**
 
-Scope: validated SQL/Python KPI layer, formula tests, KPI views, period comparisons, and drill-downs.
+Scope delivered: twenty canonical KPI contracts, four PostgreSQL analytical views, parameterized filters, trends, supported breakdowns, previous-period comparisons, and KPI-specific formula/eligibility semantics. Verified baseline: commit `5b25a6c669831441c722ffeaf0ef9567fb835b09`; Alembic revision `f6a7b8c9d0e1`.
 
 ### M7 - Streamlit Dashboard
 
-**Status: NOT STARTED**
+**Status: NOT STARTED / NEXT**
 
 Scope: eight dashboard pages, filters, PostgreSQL-backed charts, DQ monitoring, run history, and automatic refresh/requery.
 

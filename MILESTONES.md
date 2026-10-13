@@ -20,13 +20,13 @@ Current source code, current migrations, and the canonical project specification
 | M3 — Folder Ingestion | COMPLETE |
 | M4 — ETL & Data Quality | COMPLETE |
 | M5 — PostgreSQL Data Loading | COMPLETE |
-| M6 — KPI Engine | NOT STARTED / NEXT |
-| M7 — Streamlit Dashboard | NOT STARTED |
+| M6 — KPI Engine | COMPLETE |
+| M7 — Streamlit Dashboard | NOT STARTED / NEXT |
 | M8 — AI Insights | NOT STARTED |
 | M9 — End-to-End Automation | NOT STARTED |
 | M10 — Hardening & Interview Demo | NOT STARTED |
 
-**Current next milestone:** M6 — KPI Engine.
+**Current next milestone:** M7 — Streamlit Dashboard.
 
 ## M1 — Project Foundation
 
@@ -323,13 +323,43 @@ Load the validated M4 `ETLResult` into normalized PostgreSQL analytics tables sa
 
 M5 does not implement KPI calculations, KPI analytical views, dashboarding, AI insights, or full M9 end-to-end orchestration.
 
+## M6 — KPI Engine — COMPLETE
+
+### Status and Commit
+
+- **Status:** COMPLETE
+- **Commit:** `5b25a6c669831441c722ffeaf0ef9567fb835b09`
+- **Commit message:** `M6: KPI engine`
+- **Supporting security commit:** `318d9d424888097efdd212130f4f544182260a81` (credential-output hardening; separate from KPI business logic)
+- **Alembic revision:** `f6a7b8c9d0e1`
+
+### Objective
+
+Provide a deterministic PostgreSQL-backed KPI/query layer for future dashboard and AI consumers without duplicating business formulas.
+
+### Implemented
+
+- Twenty canonical KPIs through immutable filter/result contracts and PostgreSQL-backed, read-only analytical queries.
+- Four row-safe installed views: `analytics.vw_production_performance`, `analytics.vw_inventory_health`, `analytics.vw_delivery_performance`, and `analytics.vw_freight_cost_analysis`.
+- Parameterized filters, trends, supported breakdowns, previous-period comparisons, and safe aggregate outputs.
+- Split-shipment-safe order-line service metrics; ratio-of-sums for weighted metrics; explicit KPI-specific date bases and eligibility.
+- `ANALYTICS_READY` remains unchanged; M6 does not write business data or introduce dashboard behavior.
+
+### Verification
+
+- Ordinary suite: 169 passed, 3 intentional skips; focused tolerance regression passed.
+- Official 100,000-row M6 tests: 2 passed in 370.77 seconds; all 20 independent KPI oracle comparisons and Vehicle Utilization passed.
+- Split-shipment OTIF, filters, four grains, trends, breakdowns, period comparison, run-state/business-data immutability, and exact cleanup restoration passed.
+- Eight analytical calls took approximately 9.117 seconds combined; representative timings: Executive bundle ~3.085s, OTIF trend ~2.693s, Delivery/Freight bundle ~2.520s.
+- `pip check`, Alembic head/check, and credential-output security check passed; credential leakage detected: NO.
+
+### Boundary After Completion
+
+M7 must consume M6's KPI service/query contracts; it must not independently reimplement KPI formulas. M6 does not implement a Streamlit UI, dashboard layout/CSS, Data Quality dashboard presentation, AI insights, or M9 orchestration.
+
 ## Remaining Roadmap
 
-### M6 — KPI Engine — NOT STARTED / NEXT
-
-Implement and test deterministic supply-chain KPI calculations, analytical views or query contracts, comparisons, and drill-down reconciliation.
-
-### M7 — Streamlit Dashboard — NOT STARTED
+### M7 — Streamlit Dashboard — NOT STARTED / NEXT
 
 Build the PostgreSQL-backed interactive analytics dashboard according to [DESIGN.md](DESIGN.md).
 
@@ -367,6 +397,7 @@ Validate 100,000-row performance, failure recovery, security, documentation, res
 | M3 | `b7c260d` | 71 passed | Upgrade, downgrade to M2, re-upgrade and check passed | Passed | Clean |
 | M4 | `b262780` | 109 passed, 1 skipped | No migration; Alembic check passed | Passed | Clean |
 | M5 | `ed22d3d` | 139 passed, 2 skipped | `c8f2a1d4e6b7`; upgrade, downgrade, re-upgrade and check passed | Passed | Clean |
+| M6 | `5b25a6c` | 169 passed, 3 skipped; 100K: 2 passed | `f6a7b8c9d0e1`; Alembic check passed | Passed | Clean |
 
 These are historical verified milestone baselines and were not rerun solely for creation of `MILESTONES.md`. The M4 opt-in full 100,000-row ETL test and the M5 opt-in full 100,000-row loading test were executed separately and passed.
 

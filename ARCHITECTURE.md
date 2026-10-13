@@ -6,9 +6,9 @@ This document describes how technical components connect, where data is owned, a
 
 ## 2. Architecture Status Legend
 
-- **IMPLEMENTED:** Present in the verified M1-M5 baseline.
-- **NEXT:** Approved M6 boundary, not implemented.
-- **PLANNED:** Approved M7+ architecture, not implemented.
+- **IMPLEMENTED:** Present in the verified M1-M6 baseline.
+- **NEXT:** Approved M7 boundary, not implemented.
+- **PLANNED:** Approved M8+ architecture, not implemented.
 
 ## 3. System Context
 
@@ -19,7 +19,9 @@ flowchart LR
     U[Business or data user] --> I[data/inbox]
     I --> A[Python application]
     A --> P[(PostgreSQL)]
-    P --> S[Streamlit and Plotly dashboard - PLANNED]
+    P --> V[M6 row-safe analytical views - IMPLEMENTED]
+    V --> K[M6 KPI/query service - IMPLEMENTED]
+    K --> S[Streamlit and Plotly dashboard - M7 NEXT]
     P --> G[Curated aggregate context - PLANNED]
     G --> R[Groq AI service - PLANNED]
     R --> S
@@ -27,7 +29,7 @@ flowchart LR
 
 ## 4. End-to-End Architecture
 
-Processing is implemented through immutable archive, run registration, ETL/DQ, and normalized PostgreSQL business loading. KPI computation is next; downstream consumers are planned.
+Processing is implemented through immutable archive, run registration, ETL/DQ, normalized PostgreSQL business loading, and the read-only M6 KPI layer. The M7 dashboard and downstream AI consumer are not implemented.
 
 ```mermaid
 flowchart LR
@@ -41,8 +43,9 @@ flowchart LR
     E --> T[Accepted validated ETLResult - IMPLEMENTED]
     T --> L[Relational loader - IMPLEMENTED]
     L --> P[(PostgreSQL analytics - IMPLEMENTED)]
-    P --> K[KPI layer - NEXT]
-    K --> D[Streamlit and Plotly - PLANNED]
+    P --> V[M6 row-safe analytical views - IMPLEMENTED]
+    V --> K[KPI/query service - IMPLEMENTED]
+    K --> D[Streamlit and Plotly - M7 NEXT]
     K --> G[Optional Groq AI insights - PLANNED]
     G --> D
 ```
@@ -56,7 +59,7 @@ flowchart LR
 - **KPI outputs:** Deterministic derived analytical contracts own formulas, denominators, exclusions, and drill-down reconciliation.
 - **AI output:** Advisory derived content only; it cannot modify authoritative data or replace deterministic KPIs.
 
-## 6. Current Implemented Architecture - M1 to M5
+## 6. Current Implemented Architecture - M1 to M6
 
 **IMPLEMENTED:** Typed settings resolve project-relative paths and protect the database URL as a secret. Standard logging writes structured context to console and rotating local files with basic credential redaction. The database layer provides a lazy PostgreSQL engine, SQLAlchemy Core metadata, schema-qualified tables, Alembic migrations, and a connection smoke test.
 
@@ -66,7 +69,7 @@ M4 reads an immutable archived CSV, validates and transforms it deterministicall
 
 M5 consumes the validated `ETLResult`, maps all 69 canonical columns into 12 normalized analytics tables, and loads them through transaction-scoped temporary tables, psycopg COPY, and set-based PostgreSQL merges. Conservative master merging, immutable facts, conflict and FK validation, per-table reconciliation, and successful-run idempotency execute inside one atomic batch transaction.
 
-M1-M5 do not calculate aggregate KPIs, create KPI analytical views, render a dashboard, call AI, or provide full end-to-end orchestration.
+M6 adds 20 canonical KPI contracts over PostgreSQL using parameterized SQLAlchemy aggregate queries and four row-safe analytical views: `analytics.vw_production_performance`, `analytics.vw_inventory_health`, `analytics.vw_delivery_performance`, and `analytics.vw_freight_cost_analysis`. Immutable filters/results support trends, supported breakdowns, and previous-period comparisons, with filter validation. KPI calculations aggregate in PostgreSQL; M6 does not use pandas full-table KPI computation or duplicate formulas in UI code. Weighted ratios use ratio-of-sums, and service metrics preserve order-line grain across split shipments. KPI-specific business dates and eligibility are defined in the PRD. M6 is read-only and leaves `ANALYTICS_READY` unchanged; it does not render a dashboard, call AI, or provide full end-to-end orchestration.
 
 ## 7. Folder Ingestion Architecture
 
@@ -189,15 +192,15 @@ M5 consumes the M4 `ETLResult` directly and maps all 69 canonical business colum
 
 Master records allow deterministic null-to-value enrichment but reject conflicting non-null attributes. Transactional facts are immutable: identical existing facts are no-ops and changed facts fail the batch. Conflict checks, targeted FK validation, merges, reconciliation, and the transition from `TRANSFORMING` through `LOADING` to `ANALYTICS_READY` occur inside one atomic transaction. A successful same-run replay returns controlled already-loaded behavior without adding rows.
 
-`ANALYTICS_READY` means normalized relational data is ready for M6. It does not mean KPI calculations or analytical views exist. Shipment `pickup_timestamp` and `delivered_timestamp` preserve timezone-naive source wall-clock values; operational and audit timestamps retain their separately defined timezone-aware semantics.
+At the M5 boundary, `ANALYTICS_READY` meant normalized relational data was ready for M6; it did not mean KPI calculations or analytical views existed. M6 leaves this state unchanged. Shipment `pickup_timestamp` and `delivered_timestamp` preserve timezone-naive source wall-clock values; operational and audit timestamps retain their separately defined timezone-aware semantics.
 
-## 13. M6 - KPI Architecture [NEXT]
+## 13. M6 - KPI Architecture [IMPLEMENTED]
 
-M6 owns deterministic, tested KPI formulas and controlled SQL views or versioned query contracts. Critical rates expose numerator, denominator, exclusions, period, and filter context. Dashboard drill-down totals must reconcile with displayed values; formulas must not be independently reimplemented in each UI page.
+M6 owns twenty deterministic KPI formulas, parameterized SQLAlchemy queries with PostgreSQL-side aggregation, and four row-safe analytical views: `analytics.vw_production_performance`, `analytics.vw_inventory_health`, `analytics.vw_delivery_performance`, and `analytics.vw_freight_cost_analysis`. Immutable filter/result contracts support filters, trends, supported breakdowns, and previous-period comparisons, with filter validation. No pandas full-table KPI computation is used. Critical service metrics use split-shipment-safe order-line grain; six weighted ratio-of-sums KPIs are Production Attainment, Good Yield, Defect Rate, Damage, Freight Cost/kg, and Vehicle Utilization. KPI-specific date basis, eligibility, exclusions, and units are defined in the PRD. M6 is read-only and leaves `ANALYTICS_READY` unchanged. M7 must consume these contracts, not query raw tables to recalculate or duplicate KPI formulas.
 
-## 14. M7 - Dashboard Architecture [PLANNED]
+## 14. M7 - Dashboard Architecture [NEXT]
 
-Streamlit and Plotly depend on the PostgreSQL analytical/KPI query layer. Pages query accepted database state, run history, and DQ evidence; they never reread the raw CSV. Refresh and caching follow durable run state so incomplete or failed processing cannot masquerade as current successful data.
+Streamlit and Plotly depend on the M6 KPI service/query layer for business KPI values, while querying PostgreSQL for run history and DQ evidence as appropriate. Pages never reread the raw CSV or independently recalculate KPIs. Refresh and caching follow durable run state so incomplete or failed processing cannot masquerade as current successful data.
 
 ## 15. M8 - AI Insights Architecture [PLANNED]
 
@@ -262,12 +265,12 @@ scripts/                 protected dataset generator and utilities
 src/supply_chain_analytics/
   ai/                    planned AI boundary
   config/                implemented typed settings
-  dashboard/             planned dashboard boundary
+  dashboard/             M7 dashboard boundary; not implemented
   database/              implemented connection and schema metadata
   etl/                   implemented M4 parsing, validation, DQ, reconciliation, and handoff
   ingestion/             implemented M3 folder ingestion
   loading/               implemented M5 relational mapping and PostgreSQL loading
-  kpi/                   planned KPI boundary
+  kpi/                   implemented M6 KPI service and query contracts
   utils/                 implemented shared logging
 tests/                   unit and PostgreSQL integration tests
 ```
