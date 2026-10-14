@@ -22,6 +22,7 @@ EXPECTED_TABLES = {
         "ingestion_runs",
         "quarantined_records",
         "data_quality_events",
+        "ai_insight_generations",
     },
     "analytics": {
         "customers",

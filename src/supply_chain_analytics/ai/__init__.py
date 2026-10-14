@@ -1,2 +1,2 @@
-"""AI package placeholder for a later milestone."""
+"""M8-A advisory insight evidence and persistence contracts."""
 

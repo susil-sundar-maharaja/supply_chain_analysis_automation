@@ -221,6 +221,75 @@ data_quality_events = Table(
 )
 
 
+ai_insight_generations = Table(
+    "ai_insight_generations",
+    metadata,
+    Column("generation_id", UUID(as_uuid=True), primary_key=True),
+    _run_fk("ingestion_run_id"),
+    Column("request_key", Text, nullable=False),
+    Column("filter_hash", Text, nullable=False),
+    Column("evidence_hash", Text, nullable=False),
+    Column("generation_no", Integer, nullable=False),
+    Column("status", Text, nullable=False),
+    Column("evidence_snapshot", JSONB, nullable=False),
+    Column("model_id", Text, nullable=False),
+    Column("prompt_version", Text, nullable=False),
+    Column("schema_version", Text, nullable=False),
+    Column("validated_output", JSONB),
+    Column("created_at", TIMESTAMP(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")),
+    Column("started_at", TIMESTAMP(timezone=True), nullable=False),
+    Column("lease_expires_at", TIMESTAMP(timezone=True), nullable=False),
+    Column("finished_at", TIMESTAMP(timezone=True)),
+    Column("prompt_tokens", Integer),
+    Column("completion_tokens", Integer),
+    Column("total_tokens", Integer),
+    Column("safe_error_code", Text),
+    UniqueConstraint("request_key", "generation_no"),
+    CheckConstraint("generation_no > 0", name="generation_no_positive"),
+    CheckConstraint("status IN ('PENDING', 'SUCCEEDED', 'FAILED')", name="status_valid"),
+    CheckConstraint(
+        "request_key ~ '^[0-9a-f]{64}$' AND filter_hash ~ '^[0-9a-f]{64}$' "
+        "AND evidence_hash ~ '^[0-9a-f]{64}$'", name="hashes_sha256"
+    ),
+    CheckConstraint(
+        "length(btrim(model_id)) > 0 AND length(btrim(prompt_version)) > 0 "
+        "AND length(btrim(schema_version)) > 0", name="identifiers_nonblank"
+    ),
+    CheckConstraint(
+        "jsonb_typeof(evidence_snapshot) = 'object' "
+        "AND octet_length(evidence_snapshot::text) <= 16384", name="evidence_bounded"
+    ),
+    CheckConstraint(
+        "validated_output IS NULL OR (jsonb_typeof(validated_output) = 'object' "
+        "AND octet_length(validated_output::text) <= 16384)", name="output_bounded"
+    ),
+    CheckConstraint(
+        "created_at <= started_at AND started_at < lease_expires_at "
+        "AND (finished_at IS NULL OR finished_at >= started_at)", name="timestamps_valid"
+    ),
+    CheckConstraint(
+        "(status = 'PENDING' AND finished_at IS NULL AND validated_output IS NULL "
+        "AND safe_error_code IS NULL) OR "
+        "(status = 'SUCCEEDED' AND finished_at IS NOT NULL AND validated_output IS NOT NULL "
+        "AND safe_error_code IS NULL) OR "
+        "(status = 'FAILED' AND finished_at IS NOT NULL AND validated_output IS NULL "
+        "AND safe_error_code IS NOT NULL)", name="outcome_consistent"
+    ),
+    CheckConstraint(
+        "(prompt_tokens IS NULL OR prompt_tokens >= 0) AND "
+        "(completion_tokens IS NULL OR completion_tokens >= 0) AND "
+        "(total_tokens IS NULL OR total_tokens >= 0)", name="tokens_nonnegative"
+    ),
+    CheckConstraint(
+        "safe_error_code IS NULL OR safe_error_code IN "
+        "('LEASE_EXPIRED', 'AUTHENTICATION', 'RATE_LIMIT', 'TIMEOUT', "
+        "'PROVIDER_UNAVAILABLE', 'INVALID_OUTPUT', 'PROVIDER_ERROR')",
+        name="safe_error_code_valid",
+    ),
+    schema=OPS_SCHEMA,
+)
+
+
 customers = Table(
     "customers",
     metadata,
@@ -612,6 +681,17 @@ Index(
     data_quality_events.c.severity,
 )
 Index("ix_data_quality_events_quarantine_id", data_quality_events.c.quarantine_id)
+Index(
+    "ix_ai_insight_generations_pending_request",
+    ai_insight_generations.c.request_key,
+    unique=True,
+    postgresql_where=ai_insight_generations.c.status == "PENDING",
+)
+Index(
+    "ix_ai_insight_generations_run_created_at",
+    ai_insight_generations.c.ingestion_run_id,
+    ai_insight_generations.c.created_at.desc(),
+)
 
 
 # Master lineage indexes.

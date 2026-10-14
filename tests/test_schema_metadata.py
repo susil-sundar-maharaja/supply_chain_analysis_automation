@@ -11,6 +11,7 @@ EXPECTED_TABLES = {
     "ops.ingestion_runs",
     "ops.quarantined_records",
     "ops.data_quality_events",
+    "ops.ai_insight_generations",
     "analytics.customers",
     "analytics.products",
     "analytics.suppliers",
@@ -26,7 +27,7 @@ EXPECTED_TABLES = {
 }
 
 
-def test_metadata_contains_only_approved_m2_tables() -> None:
+def test_metadata_contains_approved_tables() -> None:
     assert set(metadata.tables) == EXPECTED_TABLES
     assert {table.schema for table in metadata.tables.values()} == {"ops", "analytics"}
 
@@ -42,6 +43,7 @@ def test_business_and_internal_primary_keys() -> None:
         tables.ingestion_runs: ["ingestion_run_id"],
         tables.quarantined_records: ["quarantine_id"],
         tables.data_quality_events: ["event_id"],
+        tables.ai_insight_generations: ["generation_id"],
         tables.customers: ["customer_id"],
         tables.products: ["product_id"],
         tables.suppliers: ["supplier_id"],
