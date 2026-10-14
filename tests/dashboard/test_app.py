@@ -34,7 +34,7 @@ def test_entrypoint_and_all_eight_pages_load(dashboard_query_stubs) -> None:
         app.switch_page(f"pages/{filename}").run()
         assert not app.exception, filename
         if filename == "ai_insights.py":
-            assert any("introduced in M8" in element.value for element in app.info)
+            assert any("No ANALYTICS_READY analytical run" in element.value for element in app.info)
 
 
 def test_filter_apply_propagates_and_reset_clears_context(dashboard_query_stubs) -> None:
