@@ -29,6 +29,7 @@ class Settings(BaseSettings):
     )
 
     database_url: SecretStr | None = Field(default=None, validation_alias="DATABASE_URL")
+    groq_api_key: SecretStr | None = Field(default=None, validation_alias="GROQ_API_KEY")
     log_level: str = Field(default="INFO", validation_alias="LOG_LEVEL")
     input_folder: Path = Field(
         default=Path("data/inbox"), validation_alias="INPUT_FOLDER"
