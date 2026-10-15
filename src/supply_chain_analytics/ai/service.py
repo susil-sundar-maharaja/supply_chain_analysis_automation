@@ -18,7 +18,7 @@ from supply_chain_analytics.ai.models import (
 )
 from supply_chain_analytics.ai.prompts import (
     OUTPUT_SCHEMA_VERSION, PROMPT_VERSION, DiagnosticStage, EvidenceValidationError,
-    OutputValidationError, validate_evidence, validate_response,
+    FindingValidationReason, OutputValidationError, validate_evidence, validate_response,
 )
 from supply_chain_analytics.ai.provider import (
     MODEL_ID, GroqProvider, MissingGroqKey, ProviderFailure, ProviderResult,
@@ -49,6 +49,7 @@ class GenerationResult:
     record: PersistedGenerationRecord | None = None
     safe_error_code: SafeErrorCode | None = None
     diagnostic_stage: DiagnosticStage | None = None
+    finding_reason: FindingValidationReason | None = None
 
 
 class InsightProvider(Protocol):
@@ -112,7 +113,7 @@ class AIInsightService:
             provided = provider.generate(snapshot)
         except ProviderFailure as failure:
             return self._save_failure(
-                generation_id, failure.code, failure.diagnostic_stage,
+                generation_id, failure.code, failure.diagnostic_stage, failure.finding_reason,
             )
         except Exception:
             # External adapter defects must not mutate the authoritative run.
@@ -124,7 +125,12 @@ class AIInsightService:
                 or (provided.usage is not None and not isinstance(provided.usage, TokenUsage))):
                 raise OutputValidationError(DiagnosticStage.SERVICE_REVALIDATION_FAILURE)
             validated = validate_response(canonical_json(provided.output.as_dict()), snapshot)
-        except (OutputValidationError, TypeError, ValueError, AttributeError):
+        except OutputValidationError as exc:
+            return self._save_failure(
+                generation_id, SafeErrorCode.INVALID_OUTPUT,
+                DiagnosticStage.SERVICE_REVALIDATION_FAILURE, exc.reason,
+            )
+        except (TypeError, ValueError, AttributeError):
             return self._save_failure(
                 generation_id, SafeErrorCode.INVALID_OUTPUT,
                 DiagnosticStage.SERVICE_REVALIDATION_FAILURE,
@@ -141,19 +147,27 @@ class AIInsightService:
     def _save_failure(
         self, generation_id: UUID, code: SafeErrorCode,
         diagnostic_stage: DiagnosticStage | None = None,
+        finding_reason: FindingValidationReason | None = None,
     ) -> GenerationResult:
         stage = None
+        reason = None
         if code == SafeErrorCode.INVALID_OUTPUT:
             stage = (diagnostic_stage if isinstance(diagnostic_stage, DiagnosticStage)
                      else DiagnosticStage.UNCLASSIFIED_VALIDATION_FAILURE)
+            if stage in (
+                DiagnosticStage.FINDING_VALIDATION_FAILURE,
+                DiagnosticStage.SERVICE_REVALIDATION_FAILURE,
+            ) and isinstance(finding_reason, FindingValidationReason):
+                reason = finding_reason
             LOGGER.warning(
-                "AI output rejected stage=%s generation_id=%s",
-                stage.value, generation_id,
+                "AI output rejected stage=%s finding_reason=%s generation_id=%s",
+                stage.value, reason.value if reason else "NONE", generation_id,
             )
         try:
             saved = self._repository.mark_failed(generation_id, code)
         except GenerationContractError:
             return GenerationResult(
                 GenerationOutcome.STALE, safe_error_code=code, diagnostic_stage=stage,
+                finding_reason=reason,
             )
-        return GenerationResult(GenerationOutcome.FAILED, saved, code, stage)
+        return GenerationResult(GenerationOutcome.FAILED, saved, code, stage, reason)

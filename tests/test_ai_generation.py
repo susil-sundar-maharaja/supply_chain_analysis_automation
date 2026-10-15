@@ -14,12 +14,12 @@ from pydantic import SecretStr
 from supply_chain_analytics.ai import service as ai_service
 from supply_chain_analytics.ai.models import (
     EvidenceContractError, EvidenceItem, EvidenceSnapshot, GenerationRequestIdentity, SafeErrorCode,
-    canonical_json,
+    ValidatedInsight, canonical_json,
 )
 from supply_chain_analytics.ai.prompts import (
     OUTPUT_JSON_SCHEMA, OUTPUT_SCHEMA_VERSION, PROMPT_VERSION, RESPONSE_FORMAT,
-    DiagnosticStage, EvidenceValidationError, OutputValidationError, build_messages,
-    validate_evidence, validate_response,
+    DiagnosticStage, EvidenceValidationError, FindingValidationReason,
+    OutputValidationError, build_messages, validate_evidence, validate_response,
 )
 from supply_chain_analytics.ai.provider import (
     GroqProvider, MissingGroqKey, ProviderFailure,
@@ -206,6 +206,164 @@ def test_finding_utf8_byte_limit_remains_enforced():
             observation="😀" * 500,
         ))), make_snapshot())
     assert failure.value.stage == DiagnosticStage.FINDING_VALIDATION_FAILURE
+    assert failure.value.reason == FindingValidationReason.FINDING_SIZE_EXCEEDED
+
+
+@pytest.mark.parametrize(("category", "replacement", "reason"), [
+    ("risks", "wrong", FindingValidationReason.FINDINGS_TYPE_INVALID),
+    ("risks", [finding()] * 4, FindingValidationReason.TOO_MANY_FINDINGS),
+    ("executive_summary", finding(title=None), FindingValidationReason.TITLE_TYPE_INVALID),
+    ("executive_summary", finding(observation=None), FindingValidationReason.OBSERVATION_TYPE_INVALID),
+    ("executive_summary", finding(uncertainty=None), FindingValidationReason.UNCERTAINTY_TYPE_INVALID),
+    ("executive_summary", finding(suggested_check=None), FindingValidationReason.SUGGESTED_CHECK_TYPE_INVALID),
+    ("executive_summary", finding(title="x" * 121), FindingValidationReason.TITLE_TOO_LONG),
+    ("executive_summary", finding(observation="x" * 501), FindingValidationReason.OBSERVATION_TOO_LONG),
+    ("executive_summary", finding(uncertainty="x" * 241), FindingValidationReason.UNCERTAINTY_TOO_LONG),
+    ("executive_summary", finding(suggested_check="x" * 241), FindingValidationReason.SUGGESTED_CHECK_TOO_LONG),
+    ("executive_summary", finding(title="  "), FindingValidationReason.TITLE_BLANK),
+    ("executive_summary", finding(observation="  "), FindingValidationReason.OBSERVATION_BLANK),
+    ("possible_drivers", [finding(uncertainty="  ")], FindingValidationReason.UNCERTAINTY_REQUIRED),
+    ("executive_summary", finding(evidence_ids=[]), FindingValidationReason.EVIDENCE_REFS_INVALID),
+    ("executive_summary", finding(evidence_ids=["kpi:otif_pct", None]), FindingValidationReason.EVIDENCE_REFS_INVALID),
+    ("executive_summary", finding(evidence_ids=["kpi:otif_pct"] * 4), FindingValidationReason.TOO_MANY_EVIDENCE_REFS),
+    ("executive_summary", finding(observation="😀" * 500), FindingValidationReason.FINDING_SIZE_EXCEEDED),
+])
+def test_each_finding_failure_has_fixed_safe_reason(category, replacement, reason):
+    with pytest.raises(OutputValidationError) as failure:
+        validate_response(json.dumps(insight(**{category: replacement})), make_snapshot())
+    assert failure.value.stage == DiagnosticStage.FINDING_VALIDATION_FAILURE
+    assert failure.value.reason == reason
+    assert str(failure.value) == DiagnosticStage.FINDING_VALIDATION_FAILURE.value
+
+
+def test_unexpected_finding_contract_failure_has_fixed_fallback(monkeypatch):
+    def fail_contract(self, snapshot):
+        raise ValueError("private response content")
+
+    monkeypatch.setattr(ValidatedInsight, "validate_for", fail_contract)
+    with pytest.raises(OutputValidationError) as failure:
+        validate_response(json.dumps(insight()), make_snapshot())
+    assert failure.value.reason == FindingValidationReason.FINDING_CONTRACT_INVALID
+    assert "private response content" not in str(failure.value)
+
+
+def test_whitespace_normalization_preserves_grounding():
+    snapshot = make_snapshot()
+    result = validate_response(json.dumps(insight(executive_summary=finding(
+        title="  Delivery signal  ", observation="  Delivery may warrant review  ",
+        uncertainty="  ", suggested_check="  Check source records  ",
+    ))), snapshot)
+    assert result.executive_summary.title == "Delivery signal"
+    assert result.executive_summary.observation == "Delivery may warrant review"
+    assert result.executive_summary.uncertainty == ""
+    assert result.executive_summary.suggested_check == "Check source records"
+    with pytest.raises(OutputValidationError) as failure:
+        validate_response(json.dumps(insight(executive_summary=finding(
+            evidence_ids=[" kpi:otif_pct "],
+        ))), snapshot)
+    assert failure.value.stage == DiagnosticStage.UNKNOWN_EVIDENCE_ID
+
+
+def test_invalid_optional_finding_rejects_entire_response():
+    payload = insight(risks=[
+        finding(title="Supported risk"),
+        finding(title="Unsupported risk", evidence_ids=["invented:evidence"]),
+    ])
+    with pytest.raises(OutputValidationError) as failure:
+        validate_response(json.dumps(payload), make_snapshot())
+    assert failure.value.stage == DiagnosticStage.UNKNOWN_EVIDENCE_ID
+
+
+def test_finding_reason_reaches_provider_and_bounded_service_log(caplog):
+    provider, _ = fake_provider(response(insight(executive_summary=finding(
+        title="PrivateCustomerMarker", observation="  ",
+    ))))
+    with pytest.raises(ProviderFailure) as failure:
+        provider.generate(make_snapshot())
+    assert failure.value.code == SafeErrorCode.INVALID_OUTPUT
+    assert failure.value.diagnostic_stage == DiagnosticStage.FINDING_VALIDATION_FAILURE
+    assert failure.value.finding_reason == FindingValidationReason.OBSERVATION_BLANK
+    assert str(failure.value) == SafeErrorCode.INVALID_OUTPUT.value
+
+    class FakeRepository:
+        def mark_failed(self, generation_id, code):
+            assert code == SafeErrorCode.INVALID_OUTPUT
+            return None
+
+    service = ai_service.AIInsightService(None, repository=FakeRepository())
+    result = service._save_failure(
+        uuid4(), failure.value.code, failure.value.diagnostic_stage,
+        failure.value.finding_reason,
+    )
+    assert result.outcome == ai_service.GenerationOutcome.FAILED
+    assert result.finding_reason == FindingValidationReason.OBSERVATION_BLANK
+    assert "finding_reason=OBSERVATION_BLANK" in caplog.text
+    assert "PrivateCustomerMarker" not in caplog.text
+
+
+def test_service_revalidation_keeps_safe_finding_reason(caplog):
+    class FakeRepository:
+        def mark_failed(self, generation_id, code):
+            return None
+
+    service = ai_service.AIInsightService(None, repository=FakeRepository())
+    result = service._save_failure(
+        uuid4(), SafeErrorCode.INVALID_OUTPUT,
+        DiagnosticStage.SERVICE_REVALIDATION_FAILURE,
+        FindingValidationReason.TITLE_BLANK,
+    )
+    assert result.diagnostic_stage == DiagnosticStage.SERVICE_REVALIDATION_FAILURE
+    assert result.finding_reason == FindingValidationReason.TITLE_BLANK
+    assert "finding_reason=TITLE_BLANK" in caplog.text
+
+
+def test_generation_result_propagates_finding_reason_without_database(monkeypatch):
+    snapshot = make_snapshot()
+    generation_id = uuid4()
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def execute(self, statement):
+            return SimpleNamespace(scalar_one_or_none=lambda: "ANALYTICS_READY")
+
+    class FakeEngine:
+        def connect(self):
+            return FakeConnection()
+
+    class FakeRepository:
+        def claim(self, evidence, identity):
+            assert identity.prompt_version == PROMPT_VERSION
+            return SimpleNamespace(
+                disposition=ai_service.ClaimDisposition.CREATED,
+                record=SimpleNamespace(generation_id=generation_id),
+            )
+
+        def mark_failed(self, failed_id, code):
+            assert failed_id == generation_id and code == SafeErrorCode.INVALID_OUTPUT
+            return SimpleNamespace(generation_id=generation_id)
+
+    class FakeProvider:
+        def generate(self, evidence):
+            raise ProviderFailure(
+                SafeErrorCode.INVALID_OUTPUT,
+                DiagnosticStage.FINDING_VALIDATION_FAILURE,
+                FindingValidationReason.OBSERVATION_BLANK,
+            )
+
+    monkeypatch.setattr(ai_service, "build_evidence", lambda engine, run_id, filters: snapshot)
+    result = ai_service.AIInsightService(
+        FakeEngine(), provider=FakeProvider(), repository=FakeRepository(),
+    ).generate(snapshot.associated_run_id)
+    assert result.outcome == ai_service.GenerationOutcome.FAILED
+    assert result.record.generation_id == generation_id
+    assert result.safe_error_code == SafeErrorCode.INVALID_OUTPUT
+    assert result.diagnostic_stage == DiagnosticStage.FINDING_VALIDATION_FAILURE
+    assert result.finding_reason == FindingValidationReason.OBSERVATION_BLANK
 
 
 def test_provider_request_and_usage_are_exact_and_offline():

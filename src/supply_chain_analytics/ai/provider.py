@@ -19,7 +19,8 @@ from supply_chain_analytics.ai.models import (
     ValidatedInsight,
 )
 from supply_chain_analytics.ai.prompts import (
-    RESPONSE_FORMAT, DiagnosticStage, EvidenceValidationError, OutputValidationError,
+    RESPONSE_FORMAT, DiagnosticStage, EvidenceValidationError, FindingValidationReason,
+    OutputValidationError,
     build_messages, validate_response,
 )
 
@@ -39,9 +40,13 @@ class ProviderFailure(RuntimeError):
 
     def __init__(
         self, code: SafeErrorCode, diagnostic_stage: DiagnosticStage | None = None,
+        finding_reason: FindingValidationReason | None = None,
     ) -> None:
         self.code = code
         self.diagnostic_stage = diagnostic_stage
+        self.finding_reason = (
+            finding_reason if isinstance(finding_reason, FindingValidationReason) else None
+        )
         super().__init__(code.value)
 
 
@@ -160,7 +165,7 @@ class GroqProvider:
                 raise OutputValidationError(DiagnosticStage.INVALID_USAGE) from None
             return ProviderResult(output, usage)
         except OutputValidationError as exc:
-            raise ProviderFailure(SafeErrorCode.INVALID_OUTPUT, exc.stage) from None
+            raise ProviderFailure(SafeErrorCode.INVALID_OUTPUT, exc.stage, exc.reason) from None
         except (AttributeError, TypeError, ValueError, GenerationContractError):
             raise ProviderFailure(
                 SafeErrorCode.INVALID_OUTPUT,

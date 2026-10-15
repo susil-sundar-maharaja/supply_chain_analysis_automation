@@ -160,11 +160,39 @@ class DiagnosticStage(StrEnum):
     UNCLASSIFIED_VALIDATION_FAILURE = "UNCLASSIFIED_VALIDATION_FAILURE"
 
 
+class FindingValidationReason(StrEnum):
+    """Fixed finding-only reasons; never contain generated text or evidence."""
+
+    FINDINGS_TYPE_INVALID = "FINDINGS_TYPE_INVALID"
+    TOO_MANY_FINDINGS = "TOO_MANY_FINDINGS"
+    TITLE_TYPE_INVALID = "TITLE_TYPE_INVALID"
+    OBSERVATION_TYPE_INVALID = "OBSERVATION_TYPE_INVALID"
+    UNCERTAINTY_TYPE_INVALID = "UNCERTAINTY_TYPE_INVALID"
+    SUGGESTED_CHECK_TYPE_INVALID = "SUGGESTED_CHECK_TYPE_INVALID"
+    TITLE_TOO_LONG = "TITLE_TOO_LONG"
+    OBSERVATION_TOO_LONG = "OBSERVATION_TOO_LONG"
+    UNCERTAINTY_TOO_LONG = "UNCERTAINTY_TOO_LONG"
+    SUGGESTED_CHECK_TOO_LONG = "SUGGESTED_CHECK_TOO_LONG"
+    TITLE_BLANK = "TITLE_BLANK"
+    OBSERVATION_BLANK = "OBSERVATION_BLANK"
+    UNCERTAINTY_REQUIRED = "UNCERTAINTY_REQUIRED"
+    EVIDENCE_REFS_INVALID = "EVIDENCE_REFS_INVALID"
+    TOO_MANY_EVIDENCE_REFS = "TOO_MANY_EVIDENCE_REFS"
+    FINDING_SIZE_EXCEEDED = "FINDING_SIZE_EXCEEDED"
+    FINDING_CONTRACT_INVALID = "FINDING_CONTRACT_INVALID"
+
+
 class OutputValidationError(ValueError):
     """An invalid output carrying only an allowlisted diagnostic stage."""
 
-    def __init__(self, stage: DiagnosticStage) -> None:
+    def __init__(
+        self, stage: DiagnosticStage, reason: FindingValidationReason | None = None,
+    ) -> None:
         self.stage = stage
+        self.reason = (
+            reason if stage == DiagnosticStage.FINDING_VALIDATION_FAILURE
+            and isinstance(reason, FindingValidationReason) else None
+        )
         super().__init__(stage.value)
 
 
@@ -369,22 +397,55 @@ def validate_response(content: str, snapshot: EvidenceSnapshot) -> ValidatedInsi
     evidence = {item.evidence_id: item.as_dict()["facts"] for item in snapshot.items}
     for category in _CATEGORIES:
         findings = [value[category]] if category == "executive_summary" else value[category]
-        if not isinstance(findings, list) or (category != "executive_summary" and len(findings) > MAX_FINDINGS_PER_ARRAY):
-            raise OutputValidationError(DiagnosticStage.FINDING_VALIDATION_FAILURE)
+        if not isinstance(findings, list):
+            raise OutputValidationError(
+                DiagnosticStage.FINDING_VALIDATION_FAILURE,
+                FindingValidationReason.FINDINGS_TYPE_INVALID,
+            )
+        if category != "executive_summary" and len(findings) > MAX_FINDINGS_PER_ARRAY:
+            raise OutputValidationError(
+                DiagnosticStage.FINDING_VALIDATION_FAILURE,
+                FindingValidationReason.TOO_MANY_FINDINGS,
+            )
         for finding in findings:
             if not isinstance(finding, dict) or set(finding) != set(_FINDING_FIELDS):
                 raise OutputValidationError(DiagnosticStage.SCHEMA_VALIDATION_FAILURE)
-            for name, limit in (("title", 120), ("observation", 500), ("uncertainty", 240), ("suggested_check", 240)):
-                if not isinstance(finding[name], str) or len(finding[name]) > limit:
-                    raise OutputValidationError(DiagnosticStage.FINDING_VALIDATION_FAILURE)
-            if not finding["title"].strip() or not finding["observation"].strip():
-                raise OutputValidationError(DiagnosticStage.FINDING_VALIDATION_FAILURE)
-            if category == "possible_drivers" and not finding["uncertainty"].strip():
-                raise OutputValidationError(DiagnosticStage.FINDING_VALIDATION_FAILURE)
+            for name, limit, type_reason, length_reason in (
+                ("title", 120, FindingValidationReason.TITLE_TYPE_INVALID,
+                 FindingValidationReason.TITLE_TOO_LONG),
+                ("observation", 500, FindingValidationReason.OBSERVATION_TYPE_INVALID,
+                 FindingValidationReason.OBSERVATION_TOO_LONG),
+                ("uncertainty", 240, FindingValidationReason.UNCERTAINTY_TYPE_INVALID,
+                 FindingValidationReason.UNCERTAINTY_TOO_LONG),
+                ("suggested_check", 240, FindingValidationReason.SUGGESTED_CHECK_TYPE_INVALID,
+                 FindingValidationReason.SUGGESTED_CHECK_TOO_LONG),
+            ):
+                if not isinstance(finding[name], str):
+                    raise OutputValidationError(DiagnosticStage.FINDING_VALIDATION_FAILURE, type_reason)
+                finding[name] = finding[name].strip()
+                if len(finding[name]) > limit:
+                    raise OutputValidationError(DiagnosticStage.FINDING_VALIDATION_FAILURE, length_reason)
+            if not finding["title"]:
+                raise OutputValidationError(
+                    DiagnosticStage.FINDING_VALIDATION_FAILURE, FindingValidationReason.TITLE_BLANK,
+                )
+            if not finding["observation"]:
+                raise OutputValidationError(
+                    DiagnosticStage.FINDING_VALIDATION_FAILURE, FindingValidationReason.OBSERVATION_BLANK,
+                )
+            if category == "possible_drivers" and not finding["uncertainty"]:
+                raise OutputValidationError(
+                    DiagnosticStage.FINDING_VALIDATION_FAILURE, FindingValidationReason.UNCERTAINTY_REQUIRED,
+                )
             ids = finding["evidence_ids"]
-            if (not isinstance(ids, list) or not 1 <= len(ids) <= MAX_EVIDENCE_REFS
-                or any(not isinstance(item, str) for item in ids)):
-                raise OutputValidationError(DiagnosticStage.FINDING_VALIDATION_FAILURE)
+            if not isinstance(ids, list) or not ids or any(not isinstance(item, str) for item in ids):
+                raise OutputValidationError(
+                    DiagnosticStage.FINDING_VALIDATION_FAILURE, FindingValidationReason.EVIDENCE_REFS_INVALID,
+                )
+            if len(ids) > MAX_EVIDENCE_REFS:
+                raise OutputValidationError(
+                    DiagnosticStage.FINDING_VALIDATION_FAILURE, FindingValidationReason.TOO_MANY_EVIDENCE_REFS,
+                )
             if len(set(ids)) != len(ids):
                 raise OutputValidationError(DiagnosticStage.DUPLICATE_EVIDENCE_ID)
             if not set(ids) <= evidence.keys():
@@ -392,11 +453,17 @@ def validate_response(content: str, snapshot: EvidenceSnapshot) -> ValidatedInsi
             cited_units = {evidence[item].get("unit") for item in ids if evidence[item].get("unit")}
             for name in ("title", "observation", "uncertainty", "suggested_check"):
                 _check_prose(finding[name], cited_units)
+            if len(canonical_json(finding).encode("utf-8")) > 2_048:
+                raise OutputValidationError(
+                    DiagnosticStage.FINDING_VALIDATION_FAILURE, FindingValidationReason.FINDING_SIZE_EXCEEDED,
+                )
     try:
         result = ValidatedInsight.from_dict(value)
         result.validate_for(snapshot)
     except (KeyError, TypeError, ValueError):
-        raise OutputValidationError(DiagnosticStage.FINDING_VALIDATION_FAILURE) from None
+        raise OutputValidationError(
+            DiagnosticStage.FINDING_VALIDATION_FAILURE, FindingValidationReason.FINDING_CONTRACT_INVALID,
+        ) from None
     if jsonb_text_bytes(result.as_dict()) > MAX_OUTPUT_BYTES:
         raise OutputValidationError(DiagnosticStage.OUTPUT_SIZE_EXCEEDED)
     return result
