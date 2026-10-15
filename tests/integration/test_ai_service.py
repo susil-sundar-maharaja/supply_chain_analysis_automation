@@ -4,9 +4,11 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 import json
 from threading import Event
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from pydantic import SecretStr
 from sqlalchemy import func, select, text
 
 from supply_chain_analytics.ai.models import (
@@ -14,22 +16,24 @@ from supply_chain_analytics.ai.models import (
     TokenUsage, ValidatedInsight,
 )
 from supply_chain_analytics.ai.prompts import (
-    OUTPUT_SCHEMA_VERSION, PROMPT_VERSION, validate_response,
+    OUTPUT_SCHEMA_VERSION, PROMPT_VERSION, DiagnosticStage, validate_response,
 )
-from supply_chain_analytics.ai.provider import MODEL_ID, ProviderFailure, ProviderResult
+from supply_chain_analytics.ai.provider import (
+    MODEL_ID, GroqProvider, ProviderFailure, ProviderResult,
+)
 from supply_chain_analytics.ai.repository import AIInsightRepository
 from supply_chain_analytics.ai.service import AIInsightService, GenerationOutcome
 from supply_chain_analytics.config.settings import Settings
 from supply_chain_analytics.database import tables
 from supply_chain_analytics.database.connection import create_database_engine
 from supply_chain_analytics.kpi.models import AnalyticsFilters
-from tests.ai_generation_support import insight, make_snapshot
+from tests.ai_generation_support import finding, insight, make_snapshot, sdk_response
 from tests.integration._database import require_integration_database
 
 
 @pytest.fixture
 def own_run(monkeypatch):
-    engine = create_database_engine()
+    engine = create_database_engine(connect_args={"connect_timeout": 5}, pool_timeout=5)
     require_integration_database(engine)
     run_id = uuid4()
     with engine.connect() as connection:
@@ -170,7 +174,7 @@ def test_missing_key_stops_before_claim(own_run):
     assert AIInsightRepository(engine).history(run_id) == ()
 
 
-def test_service_rejects_unvalidated_injected_provider_output(own_run):
+def test_service_rejects_unvalidated_injected_provider_output(own_run, caplog):
     engine, run_id = own_run
 
     class InvalidProvider:
@@ -182,4 +186,54 @@ def test_service_rejects_unvalidated_injected_provider_output(own_run):
     result = AIInsightService(engine, provider=InvalidProvider()).generate(run_id)
     assert result.outcome == GenerationOutcome.FAILED
     assert result.safe_error_code == SafeErrorCode.INVALID_OUTPUT
+    assert result.diagnostic_stage == DiagnosticStage.SERVICE_REVALIDATION_FAILURE
     assert result.record.validated_output is None
+    assert "stage=SERVICE_REVALIDATION_FAILURE" in caplog.text
+    assert "Value is 99" not in caplog.text
+
+
+def test_mocked_groq_failure_logs_only_allowlisted_stage(own_run, caplog):
+    engine, run_id = own_run
+    secret_marker = "synthetic-secret-marker"
+    customer_marker = "synthetic-customer-marker"
+    reply = sdk_response(json.dumps(insight(executive_summary=finding(
+        observation=f"{customer_marker} reports OTIF is 50%",
+    ))))
+    completions = SimpleNamespace(create=lambda **kwargs: reply)
+    client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+    provider = GroqProvider(SecretStr(secret_marker), client=client)
+    with caplog.at_level("WARNING", logger="supply_chain_analytics.ai.service"):
+        result = AIInsightService(engine, provider=provider).generate(run_id)
+    assert result.outcome == GenerationOutcome.FAILED
+    assert result.safe_error_code == SafeErrorCode.INVALID_OUTPUT
+    assert result.diagnostic_stage == DiagnosticStage.UNSUPPORTED_NUMERIC_CLAIM
+    assert result.record.validated_output is None
+    assert result.record.token_usage is None
+    assert "stage=UNSUPPORTED_NUMERIC_CLAIM" in caplog.text
+    assert str(result.record.generation_id) in caplog.text
+    assert secret_marker not in caplog.text
+    assert customer_marker not in caplog.text
+    assert "50%" not in caplog.text
+    with engine.connect() as connection:
+        assert connection.execute(select(tables.ingestion_runs.c.status).where(
+            tables.ingestion_runs.c.ingestion_run_id == run_id
+        )).scalar_one() == "ANALYTICS_READY"
+        assert connection.execute(select(tables.ai_insight_generations.c.validated_output).where(
+            tables.ai_insight_generations.c.generation_id == result.record.generation_id
+        )).scalar_one() is None
+
+
+def test_unknown_stage_uses_safe_fallback(own_run, caplog):
+    engine, run_id = own_run
+    secret_marker = "synthetic-secret-marker"
+
+    class InvalidStageProvider:
+        def generate(self, snapshot):
+            raise ProviderFailure(SafeErrorCode.INVALID_OUTPUT, secret_marker)
+
+    with caplog.at_level("WARNING", logger="supply_chain_analytics.ai.service"):
+        result = AIInsightService(engine, provider=InvalidStageProvider()).generate(run_id)
+    assert result.safe_error_code == SafeErrorCode.INVALID_OUTPUT
+    assert result.diagnostic_stage == DiagnosticStage.UNCLASSIFIED_VALIDATION_FAILURE
+    assert "stage=UNCLASSIFIED_VALIDATION_FAILURE" in caplog.text
+    assert secret_marker not in caplog.text

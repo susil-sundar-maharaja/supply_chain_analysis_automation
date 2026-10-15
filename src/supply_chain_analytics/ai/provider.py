@@ -19,7 +19,7 @@ from supply_chain_analytics.ai.models import (
     ValidatedInsight,
 )
 from supply_chain_analytics.ai.prompts import (
-    RESPONSE_FORMAT, EvidenceValidationError, OutputValidationError,
+    RESPONSE_FORMAT, DiagnosticStage, EvidenceValidationError, OutputValidationError,
     build_messages, validate_response,
 )
 
@@ -37,8 +37,11 @@ class MissingGroqKey(RuntimeError):
 class ProviderFailure(RuntimeError):
     """Sanitized provider outcome; never contains an SDK exception or body."""
 
-    def __init__(self, code: SafeErrorCode) -> None:
+    def __init__(
+        self, code: SafeErrorCode, diagnostic_stage: DiagnosticStage | None = None,
+    ) -> None:
         self.code = code
+        self.diagnostic_stage = diagnostic_stage
         super().__init__(code.value)
 
 
@@ -85,7 +88,9 @@ class GroqProvider:
         try:
             messages = build_messages(snapshot, snapshot.associated_run_id)
         except EvidenceValidationError:
-            raise ProviderFailure(SafeErrorCode.INVALID_OUTPUT) from None
+            raise ProviderFailure(
+                SafeErrorCode.INVALID_OUTPUT, DiagnosticStage.PRE_REQUEST_EVIDENCE_INVALID,
+            ) from None
 
         for attempt in range(2):
             try:
@@ -128,23 +133,36 @@ class GroqProvider:
 
         try:
             if len(response.choices) != 1:
-                raise OutputValidationError("invalid response choice count")
+                raise OutputValidationError(DiagnosticStage.UNEXPECTED_RESPONSE_SHAPE)
             choice = response.choices[0]
             message = choice.message
-            if (choice.finish_reason != "stop" or getattr(message, "refusal", None)
-                or getattr(message, "tool_calls", None)):
-                raise OutputValidationError("refused or incomplete response")
+            if choice.finish_reason == "length":
+                raise OutputValidationError(DiagnosticStage.TRUNCATED_RESPONSE)
+            if getattr(message, "refusal", None):
+                raise OutputValidationError(DiagnosticStage.REFUSAL)
+            if getattr(message, "tool_calls", None):
+                raise OutputValidationError(DiagnosticStage.UNEXPECTED_TOOL_CALL)
+            if choice.finish_reason != "stop":
+                raise OutputValidationError(DiagnosticStage.UNEXPECTED_RESPONSE_SHAPE)
             output = validate_response(message.content, snapshot)
             raw_usage = getattr(response, "usage", None)
             if raw_usage is not None and any(
                 type(getattr(raw_usage, name, None)) is not int
                 for name in ("prompt_tokens", "completion_tokens", "total_tokens")
             ):
-                raise OutputValidationError("invalid token usage")
-            usage = None if raw_usage is None else TokenUsage(
-                raw_usage.prompt_tokens, raw_usage.completion_tokens,
-                raw_usage.total_tokens,
-            )
+                raise OutputValidationError(DiagnosticStage.INVALID_USAGE)
+            try:
+                usage = None if raw_usage is None else TokenUsage(
+                    raw_usage.prompt_tokens, raw_usage.completion_tokens,
+                    raw_usage.total_tokens,
+                )
+            except GenerationContractError:
+                raise OutputValidationError(DiagnosticStage.INVALID_USAGE) from None
             return ProviderResult(output, usage)
+        except OutputValidationError as exc:
+            raise ProviderFailure(SafeErrorCode.INVALID_OUTPUT, exc.stage) from None
         except (AttributeError, TypeError, ValueError, GenerationContractError):
-            raise ProviderFailure(SafeErrorCode.INVALID_OUTPUT) from None
+            raise ProviderFailure(
+                SafeErrorCode.INVALID_OUTPUT,
+                DiagnosticStage.UNCLASSIFIED_VALIDATION_FAILURE,
+            ) from None

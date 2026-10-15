@@ -16,7 +16,7 @@ from supply_chain_analytics.ai.models import (
     canonical_json,
 )
 from supply_chain_analytics.ai.prompts import (
-    OUTPUT_JSON_SCHEMA, RESPONSE_FORMAT, EvidenceValidationError,
+    OUTPUT_JSON_SCHEMA, RESPONSE_FORMAT, DiagnosticStage, EvidenceValidationError,
     OutputValidationError, build_messages, validate_evidence, validate_response,
 )
 from supply_chain_analytics.ai.provider import (
@@ -214,3 +214,84 @@ def test_provider_refusal_truncation_and_invalid_output(reply):
         provider.generate(make_snapshot())
     assert failure.value.code == SafeErrorCode.INVALID_OUTPUT
     assert len(completions.calls) == 1
+
+
+@pytest.mark.parametrize(("reply", "stage"), [
+    (SimpleNamespace(choices=[], usage=None), DiagnosticStage.UNEXPECTED_RESPONSE_SHAPE),
+    (sdk_response("", finish_reason="length"), DiagnosticStage.TRUNCATED_RESPONSE),
+    (sdk_response("", refusal="synthetic refusal"), DiagnosticStage.REFUSAL),
+    (sdk_response("", finish_reason="content_filter"), DiagnosticStage.UNEXPECTED_RESPONSE_SHAPE),
+    (sdk_response(None), DiagnosticStage.MISSING_CONTENT),
+    (sdk_response("not JSON"), DiagnosticStage.JSON_PARSE_FAILURE),
+    (response({**insight(), "other": []}), DiagnosticStage.SCHEMA_VALIDATION_FAILURE),
+    (response(insight(executive_summary=finding(evidence_ids=["unknown"]))),
+     DiagnosticStage.UNKNOWN_EVIDENCE_ID),
+    (response(insight(executive_summary=finding(evidence_ids=["kpi:otif_pct"] * 2))),
+     DiagnosticStage.DUPLICATE_EVIDENCE_ID),
+    (response(insight(executive_summary=finding(observation="OTIF is 50%"))),
+     DiagnosticStage.UNSUPPORTED_NUMERIC_CLAIM),
+    (response(insight(executive_summary=finding(observation="Delivery changed in January"))),
+     DiagnosticStage.UNSUPPORTED_DATE_CLAIM),
+    (response(insight(executive_summary=finding(observation="Delivery took hours"))),
+     DiagnosticStage.UNSUPPORTED_UNIT_CLAIM),
+    (response(insight(possible_drivers=[finding()])),
+     DiagnosticStage.FINDING_VALIDATION_FAILURE),
+    (sdk_response("x" * 16_385), DiagnosticStage.OUTPUT_SIZE_EXCEEDED),
+    (response(usage=SimpleNamespace(prompt_tokens=True, completion_tokens=1, total_tokens=2)),
+     DiagnosticStage.INVALID_USAGE),
+    (SimpleNamespace(choices=None, usage=None),
+     DiagnosticStage.UNCLASSIFIED_VALIDATION_FAILURE),
+])
+def test_provider_invalid_output_stages_are_allowlisted(reply, stage):
+    provider, completions = fake_provider(reply)
+    with pytest.raises(ProviderFailure) as failure:
+        provider.generate(make_snapshot())
+    assert failure.value.code == SafeErrorCode.INVALID_OUTPUT
+    assert failure.value.diagnostic_stage == stage
+    assert str(failure.value) == SafeErrorCode.INVALID_OUTPUT.value
+    assert len(completions.calls) == 1
+
+
+def test_provider_tool_call_and_pre_request_evidence_stages():
+    tool_reply = response()
+    tool_reply.choices[0].message.tool_calls = [object()]
+    provider, completions = fake_provider(tool_reply)
+    with pytest.raises(ProviderFailure) as failure:
+        provider.generate(make_snapshot())
+    assert failure.value.diagnostic_stage == DiagnosticStage.UNEXPECTED_TOOL_CALL
+    assert len(completions.calls) == 1
+
+    snapshot = make_snapshot()
+    items = list(snapshot.items)
+    invalid_facts = {**items[0].as_dict()["facts"], "customer_name": "synthetic-customer-marker"}
+    items[0] = EvidenceItem.from_facts(items[0].evidence_id, "kpi", invalid_facts)
+    invalid_snapshot = EvidenceSnapshot(
+        snapshot.associated_run_id, snapshot.captured_at,
+        snapshot.requested_filters_json, snapshot.filter_scopes_json, tuple(items),
+    )
+    provider, completions = fake_provider()
+    with pytest.raises(ProviderFailure) as failure:
+        provider.generate(invalid_snapshot)
+    assert failure.value.code == SafeErrorCode.INVALID_OUTPUT
+    assert failure.value.diagnostic_stage == DiagnosticStage.PRE_REQUEST_EVIDENCE_INVALID
+    assert completions.calls == []
+
+
+def test_matching_numeric_evidence_does_not_weaken_prose_policy():
+    snapshot = make_snapshot()
+    items = list(snapshot.items)
+    index = next(i for i, item in enumerate(items) if item.evidence_id == "kpi:otif_pct")
+    facts = items[index].as_dict()["facts"]
+    facts.update(value="50.00", numerator="1", denominator="2", eligible_rows=2)
+    items[index] = EvidenceItem.from_facts("kpi:otif_pct", "kpi", facts)
+    matching = EvidenceSnapshot(
+        snapshot.associated_run_id, snapshot.captured_at,
+        snapshot.requested_filters_json, snapshot.filter_scopes_json, tuple(items),
+    )
+    validate_evidence(matching, matching.associated_run_id)
+    with pytest.raises(OutputValidationError) as failure:
+        validate_response(json.dumps(insight(executive_summary=finding(
+            observation="OTIF is 50%",
+        ))), matching)
+    assert failure.value.stage == DiagnosticStage.UNSUPPORTED_NUMERIC_CLAIM
+    assert validate_response(json.dumps(insight()), matching).executive_summary.title

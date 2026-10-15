@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal, InvalidOperation
+from enum import StrEnum
 import json
 import re
 from typing import Any
@@ -123,8 +124,35 @@ class EvidenceValidationError(ValueError):
     """Evidence is not safe to send to the external provider."""
 
 
+class DiagnosticStage(StrEnum):
+    """Fixed internal classifications; never contain provider or evidence text."""
+
+    PRE_REQUEST_EVIDENCE_INVALID = "PRE_REQUEST_EVIDENCE_INVALID"
+    UNEXPECTED_RESPONSE_SHAPE = "UNEXPECTED_RESPONSE_SHAPE"
+    TRUNCATED_RESPONSE = "TRUNCATED_RESPONSE"
+    REFUSAL = "REFUSAL"
+    UNEXPECTED_TOOL_CALL = "UNEXPECTED_TOOL_CALL"
+    MISSING_CONTENT = "MISSING_CONTENT"
+    JSON_PARSE_FAILURE = "JSON_PARSE_FAILURE"
+    SCHEMA_VALIDATION_FAILURE = "SCHEMA_VALIDATION_FAILURE"
+    UNKNOWN_EVIDENCE_ID = "UNKNOWN_EVIDENCE_ID"
+    DUPLICATE_EVIDENCE_ID = "DUPLICATE_EVIDENCE_ID"
+    UNSUPPORTED_NUMERIC_CLAIM = "UNSUPPORTED_NUMERIC_CLAIM"
+    UNSUPPORTED_DATE_CLAIM = "UNSUPPORTED_DATE_CLAIM"
+    UNSUPPORTED_UNIT_CLAIM = "UNSUPPORTED_UNIT_CLAIM"
+    FINDING_VALIDATION_FAILURE = "FINDING_VALIDATION_FAILURE"
+    OUTPUT_SIZE_EXCEEDED = "OUTPUT_SIZE_EXCEEDED"
+    INVALID_USAGE = "INVALID_USAGE"
+    SERVICE_REVALIDATION_FAILURE = "SERVICE_REVALIDATION_FAILURE"
+    UNCLASSIFIED_VALIDATION_FAILURE = "UNCLASSIFIED_VALIDATION_FAILURE"
+
+
 class OutputValidationError(ValueError):
-    """A provider response cannot be accepted as grounded structured output."""
+    """An invalid output carrying only an allowlisted diagnostic stage."""
+
+    def __init__(self, stage: DiagnosticStage) -> None:
+        self.stage = stage
+        super().__init__(stage.value)
 
 
 def _fail_evidence() -> None:
@@ -303,52 +331,59 @@ def build_messages(snapshot: EvidenceSnapshot, expected_run_id: UUID) -> tuple[d
 def _check_prose(text: str, cited_units: set[str]) -> None:
     # This is deliberately conservative. It cannot prove all natural-language
     # claims; any displayed quantitative values must come from saved evidence.
-    if any(char.isdigit() for char in text) or _DATE_WORDS.search(text) or re.search(r"\bMay\b", text):
-        raise OutputValidationError("unsupported quantitative or date claim")
+    if any(char.isdigit() for char in text):
+        raise OutputValidationError(DiagnosticStage.UNSUPPORTED_NUMERIC_CLAIM)
+    if _DATE_WORDS.search(text) or re.search(r"\bMay\b", text):
+        raise OutputValidationError(DiagnosticStage.UNSUPPORTED_DATE_CLAIM)
     allowed = set().union(*(_UNIT_ALIASES.get(unit, set()) for unit in cited_units))
     for match in _UNIT_WORDS.finditer(text):
         if match.group().lower() not in allowed:
-            raise OutputValidationError("unsupported KPI unit")
+            raise OutputValidationError(DiagnosticStage.UNSUPPORTED_UNIT_CLAIM)
 
 
 def validate_response(content: str, snapshot: EvidenceSnapshot) -> ValidatedInsight:
     """Validate strict structure and conservative grounding before persistence."""
-    if not isinstance(content, str) or not content or len(content.encode("utf-8")) > MAX_OUTPUT_BYTES:
-        raise OutputValidationError("invalid structured insight")
+    if not isinstance(content, str) or not content:
+        raise OutputValidationError(DiagnosticStage.MISSING_CONTENT)
+    if len(content.encode("utf-8")) > MAX_OUTPUT_BYTES:
+        raise OutputValidationError(DiagnosticStage.OUTPUT_SIZE_EXCEEDED)
     try:
         value = json.loads(content, parse_constant=lambda _: (_ for _ in ()).throw(ValueError()))
     except (ValueError, TypeError):
-        raise OutputValidationError("invalid structured insight") from None
+        raise OutputValidationError(DiagnosticStage.JSON_PARSE_FAILURE) from None
     if not isinstance(value, dict) or set(value) != set(_CATEGORIES):
-        raise OutputValidationError("invalid structured insight")
+        raise OutputValidationError(DiagnosticStage.SCHEMA_VALIDATION_FAILURE)
     evidence = {item.evidence_id: item.as_dict()["facts"] for item in snapshot.items}
     for category in _CATEGORIES:
         findings = [value[category]] if category == "executive_summary" else value[category]
         if not isinstance(findings, list) or (category != "executive_summary" and len(findings) > MAX_FINDINGS_PER_ARRAY):
-            raise OutputValidationError("invalid structured insight")
+            raise OutputValidationError(DiagnosticStage.FINDING_VALIDATION_FAILURE)
         for finding in findings:
             if not isinstance(finding, dict) or set(finding) != set(_FINDING_FIELDS):
-                raise OutputValidationError("invalid structured insight")
+                raise OutputValidationError(DiagnosticStage.SCHEMA_VALIDATION_FAILURE)
             for name, limit in (("title", 120), ("observation", 500), ("uncertainty", 240), ("suggested_check", 240)):
                 if not isinstance(finding[name], str) or len(finding[name]) > limit:
-                    raise OutputValidationError("invalid structured insight")
+                    raise OutputValidationError(DiagnosticStage.FINDING_VALIDATION_FAILURE)
             if not finding["title"].strip() or not finding["observation"].strip():
-                raise OutputValidationError("invalid structured insight")
+                raise OutputValidationError(DiagnosticStage.FINDING_VALIDATION_FAILURE)
             if category == "possible_drivers" and not finding["uncertainty"].strip():
-                raise OutputValidationError("possible driver requires uncertainty")
+                raise OutputValidationError(DiagnosticStage.FINDING_VALIDATION_FAILURE)
             ids = finding["evidence_ids"]
             if (not isinstance(ids, list) or not 1 <= len(ids) <= MAX_EVIDENCE_REFS
-                or any(not isinstance(item, str) for item in ids)
-                or len(set(ids)) != len(ids) or not set(ids) <= evidence.keys()):
-                raise OutputValidationError("invalid evidence references")
+                or any(not isinstance(item, str) for item in ids)):
+                raise OutputValidationError(DiagnosticStage.FINDING_VALIDATION_FAILURE)
+            if len(set(ids)) != len(ids):
+                raise OutputValidationError(DiagnosticStage.DUPLICATE_EVIDENCE_ID)
+            if not set(ids) <= evidence.keys():
+                raise OutputValidationError(DiagnosticStage.UNKNOWN_EVIDENCE_ID)
             cited_units = {evidence[item].get("unit") for item in ids if evidence[item].get("unit")}
             for name in ("title", "observation", "uncertainty", "suggested_check"):
                 _check_prose(finding[name], cited_units)
     try:
         result = ValidatedInsight.from_dict(value)
         result.validate_for(snapshot)
-        if jsonb_text_bytes(result.as_dict()) > MAX_OUTPUT_BYTES:
-            raise OutputValidationError("insight exceeds persistence limit")
     except (KeyError, TypeError, ValueError):
-        raise OutputValidationError("invalid structured insight") from None
+        raise OutputValidationError(DiagnosticStage.FINDING_VALIDATION_FAILURE) from None
+    if jsonb_text_bytes(result.as_dict()) > MAX_OUTPUT_BYTES:
+        raise OutputValidationError(DiagnosticStage.OUTPUT_SIZE_EXCEEDED)
     return result

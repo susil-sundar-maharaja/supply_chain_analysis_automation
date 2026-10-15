@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import StrEnum
+import logging
 from typing import Protocol
 from uuid import UUID
 
@@ -16,7 +17,7 @@ from supply_chain_analytics.ai.models import (
     SafeErrorCode, TokenUsage, ValidatedInsight, canonical_json,
 )
 from supply_chain_analytics.ai.prompts import (
-    OUTPUT_SCHEMA_VERSION, PROMPT_VERSION, EvidenceValidationError,
+    OUTPUT_SCHEMA_VERSION, PROMPT_VERSION, DiagnosticStage, EvidenceValidationError,
     OutputValidationError, validate_evidence, validate_response,
 )
 from supply_chain_analytics.ai.provider import (
@@ -26,6 +27,9 @@ from supply_chain_analytics.ai.repository import AIInsightRepository
 from supply_chain_analytics.config.settings import Settings, get_settings
 from supply_chain_analytics.database import tables
 from supply_chain_analytics.kpi.models import AnalyticsFilters
+
+
+LOGGER = logging.getLogger(__name__)
 
 
 class GenerationOutcome(StrEnum):
@@ -44,6 +48,7 @@ class GenerationResult:
     outcome: GenerationOutcome
     record: PersistedGenerationRecord | None = None
     safe_error_code: SafeErrorCode | None = None
+    diagnostic_stage: DiagnosticStage | None = None
 
 
 class InsightProvider(Protocol):
@@ -106,7 +111,9 @@ class AIInsightService:
         try:
             provided = provider.generate(snapshot)
         except ProviderFailure as failure:
-            return self._save_failure(generation_id, failure.code)
+            return self._save_failure(
+                generation_id, failure.code, failure.diagnostic_stage,
+            )
         except Exception:
             # External adapter defects must not mutate the authoritative run.
             # The raw exception is never returned, logged, or persisted.
@@ -115,10 +122,13 @@ class AIInsightService:
             if (not isinstance(provided, ProviderResult)
                 or not isinstance(provided.output, ValidatedInsight)
                 or (provided.usage is not None and not isinstance(provided.usage, TokenUsage))):
-                raise OutputValidationError("invalid provider result")
+                raise OutputValidationError(DiagnosticStage.SERVICE_REVALIDATION_FAILURE)
             validated = validate_response(canonical_json(provided.output.as_dict()), snapshot)
         except (OutputValidationError, TypeError, ValueError, AttributeError):
-            return self._save_failure(generation_id, SafeErrorCode.INVALID_OUTPUT)
+            return self._save_failure(
+                generation_id, SafeErrorCode.INVALID_OUTPUT,
+                DiagnosticStage.SERVICE_REVALIDATION_FAILURE,
+            )
         try:
             saved = self._repository.mark_succeeded(
                 generation_id, validated, provided.usage,
@@ -128,9 +138,22 @@ class AIInsightService:
             return GenerationResult(GenerationOutcome.STALE)
         return GenerationResult(GenerationOutcome.SUCCEEDED, saved)
 
-    def _save_failure(self, generation_id: UUID, code: SafeErrorCode) -> GenerationResult:
+    def _save_failure(
+        self, generation_id: UUID, code: SafeErrorCode,
+        diagnostic_stage: DiagnosticStage | None = None,
+    ) -> GenerationResult:
+        stage = None
+        if code == SafeErrorCode.INVALID_OUTPUT:
+            stage = (diagnostic_stage if isinstance(diagnostic_stage, DiagnosticStage)
+                     else DiagnosticStage.UNCLASSIFIED_VALIDATION_FAILURE)
+            LOGGER.warning(
+                "AI output rejected stage=%s generation_id=%s",
+                stage.value, generation_id,
+            )
         try:
             saved = self._repository.mark_failed(generation_id, code)
         except GenerationContractError:
-            return GenerationResult(GenerationOutcome.STALE, safe_error_code=code)
-        return GenerationResult(GenerationOutcome.FAILED, saved, code)
+            return GenerationResult(
+                GenerationOutcome.STALE, safe_error_code=code, diagnostic_stage=stage,
+            )
+        return GenerationResult(GenerationOutcome.FAILED, saved, code, stage)
