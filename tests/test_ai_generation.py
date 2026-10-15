@@ -11,13 +11,15 @@ import pytest
 from groq import APIConnectionError, APIStatusError, APITimeoutError, RateLimitError
 from pydantic import SecretStr
 
+from supply_chain_analytics.ai import service as ai_service
 from supply_chain_analytics.ai.models import (
-    EvidenceContractError, EvidenceItem, EvidenceSnapshot, SafeErrorCode,
+    EvidenceContractError, EvidenceItem, EvidenceSnapshot, GenerationRequestIdentity, SafeErrorCode,
     canonical_json,
 )
 from supply_chain_analytics.ai.prompts import (
-    OUTPUT_JSON_SCHEMA, RESPONSE_FORMAT, DiagnosticStage, EvidenceValidationError,
-    OutputValidationError, build_messages, validate_evidence, validate_response,
+    OUTPUT_JSON_SCHEMA, OUTPUT_SCHEMA_VERSION, PROMPT_VERSION, RESPONSE_FORMAT,
+    DiagnosticStage, EvidenceValidationError, OutputValidationError, build_messages,
+    validate_evidence, validate_response,
 )
 from supply_chain_analytics.ai.provider import (
     GroqProvider, MissingGroqKey, ProviderFailure,
@@ -88,6 +90,60 @@ def test_prompt_minimizes_identifiers_and_treats_evidence_as_data():
     assert len(payload["items"]) == 20
 
 
+def test_prompt_states_local_finding_contract_and_conservative_targets():
+    snapshot = make_snapshot()
+    system, _ = build_messages(snapshot, snapshot.associated_run_id)
+    instruction = system["content"]
+    for category in OUTPUT_JSON_SCHEMA["required"]:
+        assert category in instruction
+    for field in OUTPUT_JSON_SCHEMA["$defs"]["finding"]["required"]:
+        assert field in instruction
+    for requirement in (
+        "one finding", "arrays that may be empty", "two findings per optional category",
+        "Title and observation must be nonblank", "uncertainty must be nonblank",
+        "one or two distinct evidence IDs", "copied exactly", "Never invent facts",
+        "80 characters for title", "250 for observation", "120 for uncertainty",
+        "120 for suggested_check", "below 2048 UTF-8 bytes", "at most 16 KiB",
+        "digits, numeric claims", "named calendar dates", "relative date words",
+        "weekday names", "month names", "only when supported by the cited evidence",
+        "concise and qualitative",
+    ):
+        assert requirement in instruction
+
+
+def test_prompt_version_changes_request_identity_without_schema_change():
+    snapshot = make_snapshot()
+    assert PROMPT_VERSION == ai_service.PROMPT_VERSION == "m8b-prompt-v2"
+    assert OUTPUT_SCHEMA_VERSION == ai_service.OUTPUT_SCHEMA_VERSION == "m8b-output-v1"
+    current = GenerationRequestIdentity.for_snapshot(
+        snapshot, model_id="openai/gpt-oss-20b", prompt_version=PROMPT_VERSION,
+        schema_version=OUTPUT_SCHEMA_VERSION,
+    )
+    previous = GenerationRequestIdentity.for_snapshot(
+        snapshot, model_id="openai/gpt-oss-20b", prompt_version="m8b-prompt-v1",
+        schema_version=OUTPUT_SCHEMA_VERSION,
+    )
+    assert current.request_key != previous.request_key
+
+
+def test_concise_qualitative_findings_in_all_six_categories_and_empty_optionals():
+    snapshot = make_snapshot()
+    populated = insight(
+        executive_summary=finding(observation="Delivery performance merits review"),
+        positive_signals=[finding(title="Positive signal", observation="Delivery appears steady")],
+        risks=[finding(title="Service risk", observation="Delivery may need attention")],
+        possible_drivers=[finding(title="Possible driver", observation="A cause remains unclear",
+                                  uncertainty="This is a hypothesis")],
+        recommended_checks=[finding(title="Check", observation="Review delivery records")],
+        data_quality_caveats=[finding(title="Data caveat", observation="Review evidence coverage")],
+    )
+    result = validate_response(json.dumps(populated), snapshot)
+    assert len(result.as_dict()) == 6
+    assert all(result.as_dict()[name] for name in populated)
+    empty = validate_response(json.dumps(insight()), snapshot)
+    assert all(not empty.as_dict()[name] for name in populated if name != "executive_summary")
+
+
 def test_evidence_run_fields_units_and_arbitrary_facts_rejected():
     snapshot = make_snapshot()
     with pytest.raises(EvidenceValidationError):
@@ -117,7 +173,9 @@ def test_evidence_run_fields_units_and_arbitrary_facts_rejected():
     {"observation": "The value is 99 percent"},
     {"observation": "Performance changed in January"},
     {"observation": "The value is measured in hours"},
+    {"title": " "}, {"observation": " "},
     {"title": "x" * 121}, {"observation": "x" * 501},
+    {"uncertainty": "x" * 241}, {"suggested_check": "x" * 241},
 ])
 def test_local_validation_rejects_unsupported_claims_and_limits(changes):
     with pytest.raises(OutputValidationError):
@@ -140,6 +198,14 @@ def test_local_validation_rejects_excess_arrays_size_and_schema():
         validate_response("{" + " " * 16_384, snapshot)
     with pytest.raises(OutputValidationError):
         validate_response("not JSON", snapshot)
+
+
+def test_finding_utf8_byte_limit_remains_enforced():
+    with pytest.raises(OutputValidationError) as failure:
+        validate_response(json.dumps(insight(executive_summary=finding(
+            observation="😀" * 500,
+        ))), make_snapshot())
+    assert failure.value.stage == DiagnosticStage.FINDING_VALIDATION_FAILURE
 
 
 def test_provider_request_and_usage_are_exact_and_offline():
