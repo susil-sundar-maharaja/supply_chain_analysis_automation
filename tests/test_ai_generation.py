@@ -104,7 +104,8 @@ def test_prompt_states_local_finding_contract_and_conservative_targets():
         "one or two distinct evidence IDs", "copied exactly", "Never invent facts",
         "80 characters for title", "250 for observation", "120 for uncertainty",
         "120 for suggested_check", "below 2048 UTF-8 bytes", "at most 16 KiB",
-        "digits, numeric claims", "named calendar dates", "relative date words",
+        "numeric statement is allowed only", "exact cited value", "matching unit",
+        "no digits or spelled-out quantities", "calendar dates", "relative date words",
         "weekday names", "month names", "only when supported by the cited evidence",
         "concise and qualitative",
     ):
@@ -113,14 +114,14 @@ def test_prompt_states_local_finding_contract_and_conservative_targets():
 
 def test_prompt_version_changes_request_identity_without_schema_change():
     snapshot = make_snapshot()
-    assert PROMPT_VERSION == ai_service.PROMPT_VERSION == "m8b-prompt-v2"
+    assert PROMPT_VERSION == ai_service.PROMPT_VERSION == "m8b-prompt-v3"
     assert OUTPUT_SCHEMA_VERSION == ai_service.OUTPUT_SCHEMA_VERSION == "m8b-output-v1"
     current = GenerationRequestIdentity.for_snapshot(
         snapshot, model_id="openai/gpt-oss-20b", prompt_version=PROMPT_VERSION,
         schema_version=OUTPUT_SCHEMA_VERSION,
     )
     previous = GenerationRequestIdentity.for_snapshot(
-        snapshot, model_id="openai/gpt-oss-20b", prompt_version="m8b-prompt-v1",
+        snapshot, model_id="openai/gpt-oss-20b", prompt_version="m8b-prompt-v2",
         schema_version=OUTPUT_SCHEMA_VERSION,
     )
     assert current.request_key != previous.request_key
@@ -501,7 +502,7 @@ def test_provider_tool_call_and_pre_request_evidence_stages():
     assert completions.calls == []
 
 
-def test_matching_numeric_evidence_does_not_weaken_prose_policy():
+def test_matching_numeric_evidence_preserves_prose_policy():
     snapshot = make_snapshot()
     items = list(snapshot.items)
     index = next(i for i, item in enumerate(items) if item.evidence_id == "kpi:otif_pct")
@@ -513,9 +514,89 @@ def test_matching_numeric_evidence_does_not_weaken_prose_policy():
         snapshot.requested_filters_json, snapshot.filter_scopes_json, tuple(items),
     )
     validate_evidence(matching, matching.associated_run_id)
+    assert validate_response(json.dumps(insight(executive_summary=finding(
+        observation="OTIF is 50%",
+    ))), matching).executive_summary.observation == "OTIF is 50%"
+    assert validate_response(json.dumps(insight()), matching).executive_summary.title
+
+
+def _snapshot_with_kpi_facts(changes):
+    snapshot = make_snapshot()
+    items = list(snapshot.items)
+    for index, item in enumerate(items):
+        key = item.evidence_id.removeprefix("kpi:")
+        if item.kind == "kpi" and key in changes:
+            facts = item.as_dict()["facts"]
+            facts.update(changes[key])
+            items[index] = EvidenceItem.from_facts(item.evidence_id, "kpi", facts)
+    changed = EvidenceSnapshot(
+        snapshot.associated_run_id, snapshot.captured_at,
+        snapshot.requested_filters_json, snapshot.filter_scopes_json, tuple(items),
+    )
+    validate_evidence(changed, changed.associated_run_id)
+    return changed
+
+
+@pytest.mark.parametrize("observation", ["OTIF 50%", "OTIF is 50%", "OTIF is 50 percent"])
+def test_exact_cited_otif_value_is_allowed(observation):
+    snapshot = _snapshot_with_kpi_facts({"otif_pct": {"value": "50.00"}})
+    result = validate_response(json.dumps(insight(executive_summary=finding(
+        observation=observation,
+    ))), snapshot)
+    assert result.executive_summary.observation == observation
+
+
+@pytest.mark.parametrize(("key", "claim", "value"), [
+    ("average_transit_time", "Average Transit Time is 12.5 hours", "12.50"),
+    ("total_freight_cost", "Total Freight Cost is 12.5 currency", "12.50"),
+    ("freight_cost_per_kg", "Freight Cost per KG is 12.5 currency/kg", "12.50"),
+    ("reorder_breach_count", "Reorder Breach Count is 12 count", "12"),
+])
+def test_numeric_claim_uses_the_cited_m6_kpi_unit(key, claim, value):
+    snapshot = _snapshot_with_kpi_facts({key: {"value": value}})
+    result = validate_response(json.dumps(insight(executive_summary=finding(
+        observation=claim, evidence_ids=[f"kpi:{key}"],
+    ))), snapshot)
+    assert result.executive_summary.observation == claim
+
+
+@pytest.mark.parametrize(("observation", "stage"), [
+    ("OTIF is 60%", DiagnosticStage.UNSUPPORTED_NUMERIC_CLAIM),
+    ("OTIF is 25%", DiagnosticStage.UNSUPPORTED_NUMERIC_CLAIM),
+    ("OTIF is 200%", DiagnosticStage.UNSUPPORTED_NUMERIC_CLAIM),
+    ("OTIF is 50 hours", DiagnosticStage.UNSUPPORTED_UNIT_CLAIM),
+    ("OTIF is 50% versus 40%", DiagnosticStage.UNSUPPORTED_NUMERIC_CLAIM),
+    ("OTIF improved to 50%", DiagnosticStage.UNSUPPORTED_NUMERIC_CLAIM),
+    ("OTIF is 50% because production improved", DiagnosticStage.UNSUPPORTED_NUMERIC_CLAIM),
+    ("OTIF is fifty percent", DiagnosticStage.UNSUPPORTED_NUMERIC_CLAIM),
+    ("OTIF is one half", DiagnosticStage.UNSUPPORTED_NUMERIC_CLAIM),
+    ("OTIF is 50% on 2026-10-15", DiagnosticStage.UNSUPPORTED_DATE_CLAIM),
+])
+def test_unsupported_numeric_claims_are_rejected(observation, stage):
+    snapshot = _snapshot_with_kpi_facts({"otif_pct": {
+        "value": "50.00", "numerator": "200", "percentage_change": "25.00",
+    }})
+    with pytest.raises(OutputValidationError) as failure:
+        validate_response(json.dumps(insight(executive_summary=finding(
+            observation=observation,
+        ))), snapshot)
+    assert failure.value.stage == stage
+
+
+def test_numeric_claim_requires_matching_cited_kpi_and_nonnull_value():
+    snapshot = _snapshot_with_kpi_facts({
+        "otif_pct": {"value": "50.00"},
+        "on_time_delivery_pct": {"value": "50.00"},
+    })
+    for ids in (["kpi:on_time_delivery_pct"], [], ["unknown"]):
+        with pytest.raises(OutputValidationError):
+            validate_response(json.dumps(insight(executive_summary=finding(
+                observation="OTIF is 50%", evidence_ids=ids,
+            ))), snapshot)
+    null_snapshot = _snapshot_with_kpi_facts({"otif_pct": {"value": None}})
     with pytest.raises(OutputValidationError) as failure:
         validate_response(json.dumps(insight(executive_summary=finding(
             observation="OTIF is 50%",
-        ))), matching)
+        ))), null_snapshot)
     assert failure.value.stage == DiagnosticStage.UNSUPPORTED_NUMERIC_CLAIM
-    assert validate_response(json.dumps(insight()), matching).executive_summary.title
+    assert validate_response(json.dumps(insight()), snapshot).executive_summary.title
