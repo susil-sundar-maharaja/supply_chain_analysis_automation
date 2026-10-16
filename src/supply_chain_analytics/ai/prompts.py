@@ -23,8 +23,8 @@ from supply_chain_analytics.etl.models import ReasonCode, Severity
 from supply_chain_analytics.kpi.service import META
 
 
-PROMPT_VERSION = "m8b-prompt-v4"
-OUTPUT_SCHEMA_VERSION = "m8b-output-v2"
+PROMPT_VERSION = "m8b-prompt-v5"
+OUTPUT_SCHEMA_VERSION = "m8b-output-v3"
 MAX_FINDINGS_PER_ARRAY = 3
 MAX_EVIDENCE_REFS = 3
 MAX_OUTPUT_BYTES = 16_384
@@ -112,8 +112,9 @@ SYSTEM_INSTRUCTION = (
     "Return all six JSON categories. executive_summary is one mandatory coded finding; "
     "positive_signals, risks, possible_drivers, recommended_checks, and data_quality_caveats "
     "are arrays that may be empty, with at most two findings each. Every finding contains "
-    "observation_code, uncertainty_code, suggested_check_code, and exactly one evidence_id "
-    "in evidence_ids. Copy that ID exactly. Use only these code meanings: "
+    "observation_code, uncertainty_code, and exactly one evidence_id in evidence_ids. "
+    "Copy that ID exactly. Python assigns the suggested check from the validated "
+    "observation code; do not return a suggested_check_code. Use only these code meanings: "
     "EXEC_KPI_AVAILABLE requires a non-null KPI value and eligible rows; "
     "POS_OTIF_IMPROVED requires delivery OTIF above its saved comparison value for an "
     "explicit date range; RISK_OTIF_BELOW_COMPLETE requires delivery OTIF below complete "
@@ -123,7 +124,7 @@ SYSTEM_INSTRUCTION = (
     "CAVEAT_DQ_EVENT_PRESENT requires a positive run-scoped data-quality event count. "
     "Choose category-appropriate codes only. For possible_drivers use CAUSE_UNVERIFIED; "
     "for data_quality_caveats use RUN_SCOPED_DQ; use NONE for other uncertainty codes. "
-    "Use the schema's suggested-check codes. Do not infer improvement without a bounded "
+    "Do not infer improvement without a bounded "
     "comparison, risk without its condition, missing values as zero, or causation. "
     "The M6 snapshot is cumulative analytics at capture and does not establish "
     "causation; it is not exclusively from its associated run. "
@@ -203,7 +204,7 @@ _CHECK_TEXT = {
     "REVIEW_DELIVERY": "Review delivery records for the cited result.",
     "REVIEW_DQ": "Review the cited data-quality rule and affected source rows.",
 }
-_CODE_FIELDS = ("observation_code", "uncertainty_code", "suggested_check_code", "evidence_ids")
+_CODE_FIELDS = ("observation_code", "uncertainty_code", "evidence_ids")
 
 
 def _coded_finding_schema(category: str) -> dict[str, Any]:
@@ -216,9 +217,6 @@ def _coded_finding_schema(category: str) -> dict[str, Any]:
             )},
             "uncertainty_code": {"type": "string", "enum": sorted({
                 spec.uncertainty_code for spec in specs
-            })},
-            "suggested_check_code": {"type": "string", "enum": sorted({
-                spec.check_code for spec in specs
             })},
             "evidence_ids": {"type": "array", "items": {"type": "string"}},
         },
@@ -241,7 +239,7 @@ OUTPUT_JSON_SCHEMA = {
 RESPONSE_FORMAT = {
     "type": "json_schema",
     "json_schema": {
-        "name": "m8b_insight_v2", "strict": True, "schema": OUTPUT_JSON_SCHEMA,
+        "name": "m8b_insight_v3", "strict": True, "schema": OUTPUT_JSON_SCHEMA,
     },
 }
 
@@ -684,8 +682,6 @@ def _render_coded_finding(
         _code_failure(FindingValidationReason.OBSERVATION_CATEGORY_INVALID)
     if value["uncertainty_code"] != spec.uncertainty_code:
         _code_failure(FindingValidationReason.UNCERTAINTY_CODE_INVALID)
-    if value["suggested_check_code"] != spec.check_code:
-        _code_failure(FindingValidationReason.CHECK_CODE_INVALID)
     ids = value["evidence_ids"]
     if not isinstance(ids, list) or not ids or any(not isinstance(item, str) for item in ids):
         _code_failure(FindingValidationReason.EVIDENCE_REFS_INVALID)

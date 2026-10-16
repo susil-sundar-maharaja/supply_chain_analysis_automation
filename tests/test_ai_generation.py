@@ -59,7 +59,6 @@ def coded_finding(**changes):
     value = {
         "observation_code": "EXEC_KPI_AVAILABLE",
         "uncertainty_code": "NONE",
-        "suggested_check_code": "REVIEW_KPI",
         "evidence_ids": ["kpi:otif_pct"],
     }
     value.update(changes)
@@ -92,13 +91,13 @@ def test_strict_schema_all_fields_required_and_empty_arrays():
     for category, item in schema["$defs"].items():
         assert item["additionalProperties"] is False
         assert set(item["properties"]) == set(item["required"]) == {
-            "observation_code", "uncertainty_code", "suggested_check_code", "evidence_ids",
+            "observation_code", "uncertainty_code", "evidence_ids",
         }
         assert item["properties"]["observation_code"]["enum"]
         assert "title" not in item["properties"] and "observation" not in item["properties"]
         assert category in schema["properties"]
     assert RESPONSE_FORMAT["json_schema"]["strict"] is True
-    assert RESPONSE_FORMAT["json_schema"]["name"] == "m8b_insight_v2"
+    assert RESPONSE_FORMAT["json_schema"]["name"] == "m8b_insight_v3"
     assert validate_structured_response(json.dumps(coded_insight()), make_snapshot()).positive_signals == ()
 
 
@@ -132,21 +131,22 @@ def test_prompt_states_local_finding_contract_and_conservative_targets():
         "POS_OTIF_IMPROVED", "RISK_OTIF_BELOW_COMPLETE", "RISK_STOCKOUT_PRESENT",
         "DRIVER_OTIF_CAUSE_UNVERIFIED", "CHECK_OTIF_RECORDS",
         "CAVEAT_DQ_EVENT_PRESENT", "not establish", "not exclusively",
+        "Python assigns the suggested check", "do not return a suggested_check_code",
     ):
         assert requirement in instruction
 
 
 def test_prompt_and_schema_versions_change_request_identity():
     snapshot = make_snapshot()
-    assert PROMPT_VERSION == ai_service.PROMPT_VERSION == "m8b-prompt-v4"
-    assert OUTPUT_SCHEMA_VERSION == ai_service.OUTPUT_SCHEMA_VERSION == "m8b-output-v2"
+    assert PROMPT_VERSION == ai_service.PROMPT_VERSION == "m8b-prompt-v5"
+    assert OUTPUT_SCHEMA_VERSION == ai_service.OUTPUT_SCHEMA_VERSION == "m8b-output-v3"
     current = GenerationRequestIdentity.for_snapshot(
         snapshot, model_id="openai/gpt-oss-20b", prompt_version=PROMPT_VERSION,
         schema_version=OUTPUT_SCHEMA_VERSION,
     )
     previous = GenerationRequestIdentity.for_snapshot(
-        snapshot, model_id="openai/gpt-oss-20b", prompt_version="m8b-prompt-v3",
-        schema_version="m8b-output-v1",
+        snapshot, model_id="openai/gpt-oss-20b", prompt_version="m8b-prompt-v4",
+        schema_version="m8b-output-v2",
     )
     assert current.request_key != previous.request_key
 
@@ -457,7 +457,7 @@ def test_only_one_bounded_retry_for_429_or_5xx():
     sdk_response("", refusal="refused"), sdk_response("not JSON"),
     response({**coded_insight(), "risks": [coded_finding(
         observation_code="RISK_OTIF_BELOW_COMPLETE",
-        suggested_check_code="REVIEW_DELIVERY", evidence_ids=["unknown"],
+        evidence_ids=["unknown"],
     )]}),
 ])
 def test_provider_refusal_truncation_and_invalid_output(reply):
@@ -485,7 +485,6 @@ def test_provider_refusal_truncation_and_invalid_output(reply):
      DiagnosticStage.SCHEMA_VALIDATION_FAILURE),
     (response(coded_insight(possible_drivers=[coded_finding(
         observation_code="DRIVER_OTIF_CAUSE_UNVERIFIED",
-        suggested_check_code="REVIEW_DELIVERY",
     )])),
      DiagnosticStage.FINDING_VALIDATION_FAILURE),
     (sdk_response("x" * 16_385), DiagnosticStage.OUTPUT_SIZE_EXCEEDED),
@@ -649,22 +648,68 @@ def _all_coded_categories():
         )],
         risks=[coded_finding(
             observation_code="RISK_OTIF_BELOW_COMPLETE",
-            suggested_check_code="REVIEW_DELIVERY",
         ), coded_finding(
             observation_code="RISK_STOCKOUT_PRESENT", evidence_ids=["kpi:stockout_rate_pct"],
         )],
         possible_drivers=[coded_finding(
             observation_code="DRIVER_OTIF_CAUSE_UNVERIFIED",
-            uncertainty_code="CAUSE_UNVERIFIED", suggested_check_code="REVIEW_DELIVERY",
+            uncertainty_code="CAUSE_UNVERIFIED",
         )],
         recommended_checks=[coded_finding(
-            observation_code="CHECK_OTIF_RECORDS", suggested_check_code="REVIEW_DELIVERY",
+            observation_code="CHECK_OTIF_RECORDS",
         )],
         data_quality_caveats=[coded_finding(
             observation_code="CAVEAT_DQ_EVENT_PRESENT", uncertainty_code="RUN_SCOPED_DQ",
-            suggested_check_code="REVIEW_DQ", evidence_ids=["dq:OUTLIER_FLAG:WARNING"],
+            evidence_ids=["dq:OUTLIER_FLAG:WARNING"],
         )],
     )
+
+
+@pytest.mark.parametrize(("category", "code", "evidence_id", "uncertainty", "expected_check"), [
+    ("executive_summary", "EXEC_KPI_AVAILABLE", "kpi:otif_pct", "NONE",
+     "Review the saved KPI evidence and source records."),
+    ("positive_signals", "POS_OTIF_IMPROVED", "kpi:otif_pct", "NONE",
+     "Review the saved KPI evidence and source records."),
+    ("risks", "RISK_OTIF_BELOW_COMPLETE", "kpi:otif_pct", "NONE",
+     "Review delivery records for the cited result."),
+    ("risks", "RISK_STOCKOUT_PRESENT", "kpi:stockout_rate_pct", "NONE",
+     "Review the saved KPI evidence and source records."),
+    ("possible_drivers", "DRIVER_OTIF_CAUSE_UNVERIFIED", "kpi:otif_pct", "CAUSE_UNVERIFIED",
+     "Review delivery records for the cited result."),
+    ("recommended_checks", "CHECK_OTIF_RECORDS", "kpi:otif_pct", "NONE",
+     "Review delivery records for the cited result."),
+    ("data_quality_caveats", "CAVEAT_DQ_EVENT_PRESENT", "dq:OUTLIER_FLAG:WARNING",
+     "RUN_SCOPED_DQ", "Review the cited data-quality rule and affected source rows."),
+])
+def test_every_observation_deterministically_assigns_one_approved_check(
+    category, code, evidence_id, uncertainty, expected_check,
+):
+    filters = AnalyticsFilters(start_date=date(2026, 10, 1), end_date=date(2026, 10, 14))
+    snapshot = _snapshot_with_dq(make_snapshot(filters=filters))
+    coded = coded_finding(observation_code=code, uncertainty_code=uncertainty,
+                          evidence_ids=[evidence_id])
+    payload = coded_insight(**{category: coded if category == "executive_summary" else [coded]})
+    result = validate_structured_response(json.dumps(payload), snapshot)
+    finding = (result.executive_summary if category == "executive_summary"
+               else getattr(result, category)[0])
+    assert finding.suggested_check == expected_check
+    assert finding.evidence_ids == (evidence_id,)
+
+
+@pytest.mark.parametrize(("code", "evidence_id", "old_check"), [
+    ("RISK_OTIF_BELOW_COMPLETE", "kpi:otif_pct", "REVIEW_KPI"),
+    ("RISK_STOCKOUT_PRESENT", "kpi:stockout_rate_pct", "REVIEW_DELIVERY"),
+])
+def test_former_risk_check_cross_products_are_outside_closed_schema(code, evidence_id, old_check):
+    schema = OUTPUT_JSON_SCHEMA["$defs"]["risks"]
+    assert schema["additionalProperties"] is False
+    assert "suggested_check_code" not in schema["properties"]
+    payload = coded_insight(risks=[coded_finding(
+        observation_code=code, evidence_ids=[evidence_id], suggested_check_code=old_check,
+    )])
+    with pytest.raises(OutputValidationError) as failure:
+        validate_structured_response(json.dumps(payload), make_snapshot())
+    assert failure.value.stage == DiagnosticStage.SCHEMA_VALIDATION_FAILURE
 
 
 def test_structured_codes_render_all_six_categories_without_generated_numbers():
@@ -720,12 +765,10 @@ def test_executive_code_renders_each_m6_kpi_label_from_trusted_metadata(key):
     (coded_insight(executive_summary=coded_finding(observation_code="INVENTED")),
      DiagnosticStage.FINDING_VALIDATION_FAILURE, FindingValidationReason.OBSERVATION_CODE_INVALID),
     (coded_insight(executive_summary=coded_finding(
-        observation_code="RISK_OTIF_BELOW_COMPLETE", suggested_check_code="REVIEW_DELIVERY")),
+        observation_code="RISK_OTIF_BELOW_COMPLETE")),
      DiagnosticStage.FINDING_VALIDATION_FAILURE, FindingValidationReason.OBSERVATION_CATEGORY_INVALID),
     (coded_insight(executive_summary=coded_finding(uncertainty_code="CAUSE_UNVERIFIED")),
      DiagnosticStage.FINDING_VALIDATION_FAILURE, FindingValidationReason.UNCERTAINTY_CODE_INVALID),
-    (coded_insight(executive_summary=coded_finding(suggested_check_code="REVIEW_DQ")),
-     DiagnosticStage.FINDING_VALIDATION_FAILURE, FindingValidationReason.CHECK_CODE_INVALID),
     (coded_insight(executive_summary=coded_finding(evidence_ids=["unknown"])),
      DiagnosticStage.UNKNOWN_EVIDENCE_ID, None),
     (coded_insight(executive_summary=coded_finding(evidence_ids=["kpi:otif_pct"] * 2)),
@@ -755,8 +798,6 @@ def test_structured_wrong_kpi_domain_or_kind_is_rejected(code, evidence_id):
     snapshot = _snapshot_with_dq(make_snapshot())
     payload = coded_insight(risks=[coded_finding(
         observation_code=code, evidence_ids=[evidence_id],
-        suggested_check_code=("REVIEW_DELIVERY" if code == "RISK_OTIF_BELOW_COMPLETE"
-                              else "REVIEW_KPI"),
     )])
     with pytest.raises(OutputValidationError) as failure:
         validate_structured_response(json.dumps(payload), snapshot)
@@ -788,7 +829,7 @@ def test_structured_direction_date_scope_null_and_threshold_are_checked():
     assert unavailable.value.reason == FindingValidationReason.CODE_EVIDENCE_UNSUPPORTED
     complete = _snapshot_with_kpi_facts({"otif_pct": {"value": "100.00"}})
     risk = coded_insight(risks=[coded_finding(
-        observation_code="RISK_OTIF_BELOW_COMPLETE", suggested_check_code="REVIEW_DELIVERY",
+        observation_code="RISK_OTIF_BELOW_COMPLETE",
     )])
     with pytest.raises(OutputValidationError) as no_risk:
         validate_structured_response(json.dumps(risk), complete)
@@ -814,7 +855,7 @@ def _snapshot_with_kpi_facts_for(base, changes):
 
 def test_invalid_optional_code_rejects_entire_structured_response():
     payload = coded_insight(risks=[coded_finding(
-        observation_code="RISK_OTIF_BELOW_COMPLETE", suggested_check_code="REVIEW_DELIVERY",
+        observation_code="RISK_OTIF_BELOW_COMPLETE",
     ), coded_finding(
         observation_code="RISK_STOCKOUT_PRESENT", evidence_ids=["kpi:otif_pct"],
     )])
@@ -861,8 +902,8 @@ def test_mocked_structured_provider_service_transitions_stay_offline(monkeypatch
             self.failed = None
 
         def claim(self, evidence, identity):
-            assert identity.prompt_version == "m8b-prompt-v4"
-            assert identity.schema_version == "m8b-output-v2"
+            assert identity.prompt_version == "m8b-prompt-v5"
+            assert identity.schema_version == "m8b-output-v3"
             return SimpleNamespace(
                 disposition=ai_service.ClaimDisposition.CREATED,
                 record=SimpleNamespace(generation_id=uuid4()),

@@ -37,7 +37,6 @@ def coded_insight(**changes):
         "executive_summary": {
             "observation_code": "EXEC_KPI_AVAILABLE",
             "uncertainty_code": "NONE",
-            "suggested_check_code": "REVIEW_KPI",
             "evidence_ids": ["kpi:otif_pct"],
         },
         "positive_signals": [], "risks": [], "possible_drivers": [],
@@ -140,8 +139,8 @@ def test_previous_schema_history_remains_readable_after_new_success(own_run):
     snapshot = make_snapshot(run_id)
     repository = AIInsightRepository(engine)
     old_identity = GenerationRequestIdentity.for_snapshot(
-        snapshot, model_id=MODEL_ID, prompt_version="m8b-prompt-v3",
-        schema_version="m8b-output-v1",
+        snapshot, model_id=MODEL_ID, prompt_version="m8b-prompt-v4",
+        schema_version="m8b-output-v2",
     )
     old_claim = repository.claim(snapshot, old_identity)
     old_output = validate_response(json.dumps(insight()), snapshot)
@@ -149,7 +148,7 @@ def test_previous_schema_history_remains_readable_after_new_success(own_run):
     current = AIInsightService(engine, provider=FakeProvider()).generate(run_id)
     assert current.outcome == GenerationOutcome.SUCCEEDED
     assert current.record.generation_id != old_record.generation_id
-    assert current.record.identity.schema_version == "m8b-output-v2"
+    assert current.record.identity.schema_version == "m8b-output-v3"
     assert repository.get(old_record.generation_id).validated_output == old_output
     assert len(repository.history(run_id)) == 2
 
@@ -171,8 +170,8 @@ def test_mocked_groq_codes_render_and_persist_without_business_mutation(own_run)
         orders_before = connection.execute(select(func.count()).select_from(tables.orders)).scalar_one()
     result = AIInsightService(engine, provider=provider).generate(run_id)
     assert result.outcome == GenerationOutcome.SUCCEEDED
-    assert result.record.identity.prompt_version == "m8b-prompt-v4"
-    assert result.record.identity.schema_version == "m8b-output-v2"
+    assert result.record.identity.prompt_version == "m8b-prompt-v5"
+    assert result.record.identity.schema_version == "m8b-output-v3"
     assert result.record.validated_output.executive_summary.title == "Analytical snapshot"
     assert result.record.token_usage == TokenUsage(11, 7, 18)
     assert AIInsightRepository(engine).get(result.record.generation_id).validated_output
