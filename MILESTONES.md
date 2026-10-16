@@ -22,11 +22,11 @@ Current source code, current migrations, and the canonical project specification
 | M5 — PostgreSQL Data Loading | COMPLETE |
 | M6 — KPI Engine | COMPLETE |
 | M7 — Streamlit Dashboard | COMPLETE |
-| M8 — AI Insights | NOT STARTED / NEXT |
-| M9 — End-to-End Automation | NOT STARTED |
-| M10 — Hardening & Interview Demo | NOT STARTED |
+| M8 — AI Insights | COMPLETE |
+| M9 — End-to-End Automation | NOT STARTED / NEXT |
+| M10 — Hardening & Interview Demo | FUTURE / NOT STARTED |
 
-**Current next milestone:** M8 — AI Insights.
+**Current next milestone:** M9 — End-to-End Automation.
 
 ## M1 — Project Foundation
 
@@ -383,19 +383,36 @@ Provide a read-only Streamlit presentation layer consuming the verified M6 `KPIS
 - Full regression suite: 216 passed, 5 intentional skips, 0 failures. Official M7 100,000-row test: 1 passed in 290.05 seconds.
 - Populated visual review passed across all eight pages at 1440px, 1024px, and 390px. The temporary 4,000-row dataset was loaded, reviewed, and cleaned; all 16 relevant tables were empty afterward, all four M6 views remained, and Alembic head was `f6a7b8c9d0e1`.
 - The native Streamlit mobile sidebar may remain open after navigation until manually closed; this is a minor, nonblocking limitation.
-- AI generation and full end-to-end orchestration remain M8 and M9 work respectively.
+- At M7 closeout, AI generation and full end-to-end orchestration remained M8 and M9 work respectively.
+
+## M8 — AI Insights — COMPLETE
+
+### Status and Baseline
+
+- **Status:** COMPLETE; implementation baseline `7be0f7b82201bd5f6858097390b190327c0594f1`.
+- **Implementation commits:** M8-A `038b434`, M8-B `ff3a510`, M8-C `28fe5ae`, followed by targeted validation and structured-code corrections through the baseline above.
+- **Alembic head:** `a91d6e4c2b8f`; four M6 analytical views preserved.
+
+### Implemented
+
+- M8-A captures bounded M6 evidence and persists a separate AI generation lifecycle without altering `ANALYTICS_READY` ingestion runs or analytics business data. KPI evidence is a cumulative snapshot at capture, associated with the latest eligible run rather than limited to that run's rows.
+- M8-B uses Groq `openai/gpt-oss-20b`, prompt `m8b-prompt-v5`, and strict output schema `m8b-output-v3`. Groq selects seven approved observation codes across six category fields and cites evidence IDs. Python validates the code/evidence relationship, derives suggested checks, and renders advisory wording; authoritative KPI values, units, and dates remain M6 evidence.
+- M8-C provides an explicit `Generate Insights` action, saved finding and evidence display, historical labeling, and safe generation messages in the Streamlit AI Insights page. Matching saved successes are reused; prior attempts remain history. Optional finding categories may be empty. The output field is `possible_drivers`, not the earlier `drivers` concept.
+- Automatic AI triggering and ingestion-run `AI_PENDING`/`COMPLETED` transitions remain M9 work.
+
+### Final Acceptance and Cleanup
+
+- A real Groq generation passed strict structured-code and evidence validation, persisted successfully, and rendered in the populated AI Insights dashboard. Desktop and mobile layouts passed review; page reload made no new provider request. The live response was not required to populate every optional category.
+- After deleting only 33 acceptance test-owned rows, all 17 application tables matched their original empty baseline. Four M6 views and Alembic revision `a91d6e4c2b8f` were unchanged.
+- Final normal regression: **407 passed, 5 intentional skips, 0 failures**. Focused AI PostgreSQL integration: **13 passed**. Alembic check, PostgreSQL smoke, and pip check passed. The opt-in 100K tests were not rerun during final verification.
 
 ## Remaining Roadmap
 
-### M8 — AI Insights — NOT STARTED / NEXT
-
-Add non-authoritative structured operational insights using Groq and `openai/gpt-oss-20b` over curated analytical summaries.
-
-### M9 — End-to-End Automation — NOT STARTED
+### M9 — End-to-End Automation — NOT STARTED / NEXT
 
 Connect ingestion, ETL, loading, analytics readiness, AI execution, state transitions, retries, and recovery into the complete automated pipeline.
 
-### M10 — Hardening & Interview Demo — NOT STARTED
+### M10 — Hardening & Interview Demo — FUTURE / NOT STARTED
 
 Validate 100,000-row performance, failure recovery, security, documentation, resetability, and the final interview demonstration workflow.
 

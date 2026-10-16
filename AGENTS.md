@@ -10,11 +10,11 @@ This project automates B2B manufacturing supply-chain analysis from a folder-del
 - Root: `E:\python\supply_chain_analysis_automation`
 - Canonical PRD: `B2B_Manufacturing_Supply_Chain_Automation_PRD.md`
 - Roadmap: 10 milestones
-- Current status: M1-M7 complete; M8 AI Insights is next and not started
-- Latest implementation baseline: M7 commit `acad75694ff5f776d74401e10da9e89c5855949a`; Alembic revision `f6a7b8c9d0e1`
+- Current status: M1-M8 complete; M9 end-to-end automation is next and not started
+- Latest implementation baseline: M8 commit `7be0f7b82201bd5f6858097390b190327c0594f1`; Alembic revision `a91d6e4c2b8f`
 - Supporting security baseline: `318d9d424888097efdd212130f4f544182260a81` (credential-output hardening; separate from M6 KPI logic)
 
-M6 owns deterministic KPI formulas, analytical views, filter contracts, trend/breakdown queries, and period comparisons. M7 owns dashboard presentation, navigation, charts, filters, and read-only operational displays; it consumes M6 contracts without duplicating KPI formulas. M8 will own advisory AI-generated insights from verified KPI and business evidence; it must not recalculate KPIs, mutate business data, or present AI output as authoritative. Completing M7 does not authorize starting M8; follow the milestone approval workflow below.
+M6 owns deterministic KPI formulas, analytical views, filter contracts, trend/breakdown queries, and period comparisons. M7 owns dashboard presentation, navigation, charts, filters, and read-only operational displays; it consumes M6 contracts without duplicating KPI formulas. M8 owns manually requested advisory insights from bounded M6 evidence: Groq selects structured codes and evidence IDs, Python validates and renders them, and PostgreSQL stores a separate generation history. M8 does not recalculate KPIs, mutate business data, or change an `ANALYTICS_READY` ingestion run. Completing M8 does not authorize starting M9; follow the milestone approval workflow below.
 
 ## Required Reading Before Coding
 

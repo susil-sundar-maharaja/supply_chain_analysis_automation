@@ -1,6 +1,6 @@
 # Dashboard Design System
 
-This document specifies the implemented M7 Streamlit dashboard's visual and interaction system. It does not authorize UI implementation, custom CSS, or dependency changes.
+This document specifies the M7 Streamlit dashboard's visual and interaction system, including the M8 AI Insights page. It does not authorize UI implementation, custom CSS, or dependency changes.
 
 ## 1. Design Goals
 
@@ -174,9 +174,11 @@ AI content must be visually distinct from authoritative KPI cards and tables. Sh
 - An explicit `AI advisory` label.
 - Generation timestamp and associated ingestion run.
 - Structured findings rather than one uncontrolled text block.
-- Supporting KPI, anomaly, or DQ context references where available.
+- Supporting saved KPI or DQ evidence references where available.
 - Caveat and uncertainty language when evidence is limited.
-- A regeneration action only when M8 supports it.
+- A manual `Generate Insights` action. A matching saved successful request is reused without another provider call.
+- Saved filter scope, evidence snapshot timestamp, generation timestamp, and associated run; label an insight as historical when the current filters differ.
+- Authoritative KPI values and units only from saved M6 evidence references, never from generated wording.
 
 Never imply that AI output is authoritative data or that it changed a KPI, DQ decision, or source record.
 
@@ -185,7 +187,7 @@ Never imply that AI output is authoritative data or that it changed a KPI, DQ de
 - **No data yet:** Explain that no successful analytical load exists and direct the user to run status or folder intake guidance.
 - **No matching filters:** State that the current filters return no records and offer a reset action.
 - **No DQ issues:** Confirm the selected scope has no recorded issues; do not imply that validation was skipped.
-- **No AI insight yet:** Preserve deterministic analytics and explain whether AI is pending, skipped, unavailable, or not generated.
+- **No AI insight yet:** Preserve deterministic analytics, distinguish no eligible `ANALYTICS_READY` run from no saved insight, and offer the manual generation action only when a run is eligible.
 
 Every empty state should state what is known and provide one safe next action.
 

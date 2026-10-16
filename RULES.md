@@ -43,7 +43,7 @@ If these sources conflict, do not guess. Stop after inspection and report the co
 | tenacity | Bounded transient retry | Installed/current |
 | pytest | Automated verification | Installed development dependency |
 | pytest-cov | Coverage support | Installed development dependency |
-| Groq API client or interface | Structured optional AI insights | Approved for M8; not currently installed |
+| Groq API client or interface | Structured optional AI insights | Installed/current: `groq==1.7.0`; used by M8 |
 
 Do not modify dependency manifests merely because a technology is approved for a later milestone.
 
@@ -187,6 +187,9 @@ The primary workload is approximately 100,000 rows, with an approximately 8 GB R
 - AI cannot clean, delete, rewrite, or otherwise modify authoritative records.
 - AI cannot replace deterministic KPI calculation.
 - AI failure is nonblocking for ETL, PostgreSQL, KPI, and dashboard availability.
+- M8 generation requires an explicit dashboard action; automatic downstream triggering belongs to M9.
+- Groq selects only approved observation and uncertainty codes with evidence IDs. Python validates code/evidence compatibility, derives suggested checks, and renders advisory wording; M6 remains authoritative for KPI values and units.
+- AI generation uses separate `PENDING`, `SUCCEEDED`, and `FAILED` records. It does not move ingestion runs beyond `ANALYTICS_READY`; `AI_PENDING` and `COMPLETED` ingestion states remain planned M9 behavior.
 
 ## 17. Git Safety
 

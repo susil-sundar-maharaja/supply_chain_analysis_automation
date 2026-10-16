@@ -6,9 +6,9 @@ This document describes how technical components connect, where data is owned, a
 
 ## 2. Architecture Status Legend
 
-- **IMPLEMENTED:** Present in the verified M1-M7 baseline.
-- **NEXT:** Approved M8 AI Insights boundary, not implemented.
-- **PLANNED:** M9 end-to-end automation and M10 hardening/demo, not implemented.
+- **IMPLEMENTED:** Present in the verified M1-M8 baseline.
+- **NEXT:** M9 end-to-end automation, not started.
+- **PLANNED:** M10 hardening/demo, not started.
 
 ## 3. System Context
 
@@ -23,14 +23,17 @@ flowchart LR
     V --> K[M6 KPI/query service - IMPLEMENTED]
     K --> S[Streamlit and Plotly dashboard - M7 IMPLEMENTED]
     P -->|ops read-only| S
-    K --> G[Curated aggregate context - M8 NEXT]
-    G --> R[Groq AI service - M8 NEXT]
-    R --> S
+    K --> G[Bounded M8 evidence snapshot - IMPLEMENTED]
+    S -->|manual Generate Insights| G
+    G --> R[Groq structured codes - M8 IMPLEMENTED]
+    R --> X[Python evidence validation and advisory rendering]
+    X --> H[(Saved AI generation history)]
+    H --> S
 ```
 
 ## 4. End-to-End Architecture
 
-Implemented components extend from immutable archive and run registration through ETL/DQ, normalized PostgreSQL loading, the read-only M6 KPI layer, and the M7 dashboard. Full cross-stage automation remains M9 work; the downstream AI consumer remains M8 work, and M10 hardening/demo is planned.
+Implemented components extend from immutable archive and run registration through ETL/DQ, normalized PostgreSQL loading, the read-only M6 KPI layer, the M7 dashboard, and manual M8 AI Insights. Full cross-stage automation remains M9 work, and M10 hardening/demo is planned.
 
 ```mermaid
 flowchart LR
@@ -48,8 +51,12 @@ flowchart LR
     AV --> K[KPI/query service - IMPLEMENTED]
     K --> D[Streamlit and Plotly - M7 IMPLEMENTED]
     P -->|ops read-only| D
-    K --> G[Optional Groq AI insights - M8 NEXT]
-    G --> D
+    K --> G[Bounded M8 evidence - IMPLEMENTED]
+    D -->|manual request| G
+    G --> R[Groq approved codes and evidence IDs]
+    R --> V[Python validation and deterministic rendering]
+    V --> H[(ops.ai_insight_generations)]
+    H --> D
 ```
 
 ## 5. Data Ownership
@@ -59,9 +66,9 @@ flowchart LR
 - **Authoritative cleaned business data:** The PostgreSQL `analytics` schema owns normalized accepted records after M5.
 - **Quarantine and DQ:** `ops` records why a row was corrected, flagged, excluded, or quarantined.
 - **KPI outputs:** Deterministic derived analytical contracts own formulas, denominators, exclusions, and drill-down reconciliation.
-- **AI output:** Advisory derived content only; it cannot modify authoritative data or replace deterministic KPIs.
+- **AI output:** `ops.ai_insight_generations` stores advisory snapshots, output, and generation history separately from ingestion-run status; it cannot modify authoritative data or replace deterministic KPIs.
 
-## 6. Current Implemented Architecture - M1 to M7
+## 6. Current Implemented Architecture - M1 to M8
 
 **IMPLEMENTED:** Typed settings resolve project-relative paths and protect the database URL as a secret. Standard logging writes structured context to console and rotating local files with basic credential redaction. The database layer provides a lazy PostgreSQL engine, SQLAlchemy Core metadata, schema-qualified tables, Alembic migrations, and a connection smoke test.
 
@@ -73,7 +80,7 @@ M5 consumes the validated `ETLResult`, maps all 69 canonical columns into 12 nor
 
 M6 adds 20 canonical KPI contracts over PostgreSQL using parameterized SQLAlchemy aggregate queries and four row-safe analytical views: `analytics.vw_production_performance`, `analytics.vw_inventory_health`, `analytics.vw_delivery_performance`, and `analytics.vw_freight_cost_analysis`. Immutable filters/results support trends, supported breakdowns, and previous-period comparisons, with filter validation. KPI calculations aggregate in PostgreSQL; M6 does not use pandas full-table KPI computation or duplicate formulas in UI code. Weighted ratios use ratio-of-sums, and service metrics preserve order-line grain across split shipments. KPI-specific business dates and eligibility are defined in the PRD. M6 is read-only and leaves `ANALYTICS_READY` unchanged; it does not render a dashboard, call AI, or provide full end-to-end orchestration.
 
-M7 presents M6 results through an eight-entry Streamlit dashboard. Its AI Insights entry is a placeholder for M8; M7 adds no database migration or AI generation.
+M7 introduced an eight-entry Streamlit dashboard with an AI Insights placeholder. M8 made that page functional through an explicit `Generate Insights` action, saved generation history, and M6 evidence references. The M8 migration `a91d6e4c2b8f` added AI persistence; ingestion runs remain `ANALYTICS_READY`.
 
 ## 7. Folder Ingestion Architecture
 
@@ -204,13 +211,17 @@ M6 owns twenty deterministic KPI formulas, parameterized SQLAlchemy queries with
 
 ## 14. M7 - Dashboard Architecture [IMPLEMENTED]
 
-`src/supply_chain_analytics/dashboard/app.py` is the Streamlit entrypoint; `dashboard/pages/` contains eight pages selected through native Streamlit sidebar navigation. Seven analytical/operational pages are functional, while AI Insights remains an M8 placeholder. Shared `state.py` builds page-appropriate M6 filters from session state; `components.py` renders KPI cards, Plotly charts, tables, empty states, and sanitized errors.
+`src/supply_chain_analytics/dashboard/app.py` is the Streamlit entrypoint; `dashboard/pages/` contains eight pages selected through native Streamlit sidebar navigation. M7 delivered seven analytical/operational pages; M8 completed AI Insights. Shared `state.py` builds page-appropriate M6 filters from session state; `components.py` renders KPI cards, Plotly charts, tables, empty states, and sanitized errors.
 
-Shared `queries.py` delegates business KPIs, trends, and breakdowns to M6 `KPIService`. It also makes bounded, page-scoped, read-only PostgreSQL queries for filter options, Data Quality evidence, run history, and freshness; pages do not reread raw CSV or recalculate KPI formulas. Resource caches hold the engine and KPI service, while data caches use 30–300-second TTLs. Manual refresh clears the data cache and reruns the page. `ANALYTICS_READY` is the successful-load boundary even if `completed_at` is null; a newer incomplete or failed run is shown as stale without mislabeling `received_at` as completion. Presentation remains responsive. M7 introduced no migration; Alembic head remains `f6a7b8c9d0e1`.
+Shared `queries.py` delegates business KPIs, trends, and breakdowns to M6 `KPIService`. It also makes bounded, page-scoped, read-only PostgreSQL queries for filter options, Data Quality evidence, run history, and freshness; pages do not reread raw CSV or recalculate KPI formulas. Resource caches hold the engine and KPI service, while data caches use 30–300-second TTLs. Manual refresh clears the data cache and reruns the page. `ANALYTICS_READY` is the successful-load boundary even if `completed_at` is null; a newer incomplete or failed run is shown as stale without mislabeling `received_at` as completion. Presentation remains responsive. M7 introduced no migration; at M7 closeout, Alembic head was `f6a7b8c9d0e1`.
 
-## 15. M8 - AI Insights Architecture [NEXT]
+## 15. M8 - AI Insights Architecture [IMPLEMENTED]
 
-M8 builds bounded context from curated KPI aggregates, deltas, anomaly summaries, and DQ caveats. Groq `openai/gpt-oss-20b` returns a structured advisory response associated with a run. AI is downstream of deterministic analytics, cannot mutate authoritative data, and may fail without blocking ETL, PostgreSQL, KPI, or dashboard availability.
+`AIInsightService.generate()` is called only after a user clicks `Generate Insights` for the latest `ANALYTICS_READY` run. A read-only repeatable-read transaction uses M6 `KPIService` to capture bounded, cumulative analytical evidence and run-scoped DQ counts. The snapshot is associated with that run, but its aggregate KPIs need not come solely from that run's rows. Evidence IDs are unique; the snapshot is limited to 16 KiB. Page-local filters retain each M6 domain's supported scope.
+
+The service claims a separate generation record before inference, then closes database transactions while Groq responds. Groq model `openai/gpt-oss-20b` uses prompt `m8b-prompt-v5` and strict schema `m8b-output-v3`. It selects from seven approved observation codes across six categories and cites evidence IDs; it does not write prose, numbers, units, dates, or suggested checks. Python validates the code's category, evidence kind, KPI/domain, non-null values, conditions, and filter/date meaning. Python derives each suggested check and renders the advisory `ValidatedInsight`; M6 values remain authoritative. The six output fields are `executive_summary`, `positive_signals`, `risks`, `possible_drivers`, `recommended_checks`, and `data_quality_caveats`. The executive summary is mandatory; optional arrays may be empty.
+
+`ops.ai_insight_generations` stores the evidence snapshot, validated output, request identity, token usage when available, and safe failure state. Its `PENDING`, `SUCCEEDED`, and `FAILED` lifecycle is separate from ingestion-run status. The request key includes run, filters, evidence, model, prompt, and schema versions; matching successful requests are reused and prior attempts remain historical records. The AI Insights page displays saved findings and their saved M6 evidence, labels different-filter output as historical, and makes no provider call on reload. Provider or output failure does not mutate analytics or advance ingestion runs beyond `ANALYTICS_READY`. Automatic triggering is M9 work.
 
 ## 16. M9 - End-to-End Processing State Model [PLANNED]
 
