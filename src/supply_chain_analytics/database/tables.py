@@ -143,6 +143,31 @@ ingestion_runs = Table(
 )
 
 
+etl_checkpoints = Table(
+    "etl_checkpoints",
+    metadata,
+    Column("ingestion_run_id", UUID(as_uuid=True), ForeignKey("ops.ingestion_runs.ingestion_run_id"), primary_key=True),
+    Column("accepted_sha256", Text, nullable=False),
+    Column("dq_sha256", Text, nullable=False),
+    Column("transformation_version", Text, nullable=False),
+    Column("settings_sha256", Text, nullable=False),
+    Column("batch_status", Text, nullable=False),
+    Column("source_row_count", BigInteger, nullable=False),
+    Column("accepted_row_count", BigInteger, nullable=False),
+    Column("quarantined_row_count", BigInteger, nullable=False),
+    Column("duplicate_row_count", BigInteger, nullable=False),
+    Column("dq_event_count", BigInteger, nullable=False),
+    Column("created_at", TIMESTAMP(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")),
+    CheckConstraint("accepted_sha256 ~ '^[0-9a-f]{64}$'", name="accepted_sha256_format"),
+    CheckConstraint("dq_sha256 ~ '^[0-9a-f]{64}$'", name="dq_sha256_format"),
+    CheckConstraint("settings_sha256 ~ '^[0-9a-f]{64}$'", name="settings_sha256_format"),
+    CheckConstraint("length(btrim(transformation_version)) > 0", name="transformation_version_nonblank"),
+    CheckConstraint("batch_status IN ('READY_FOR_LOADING', 'REJECTED')", name="batch_status_valid"),
+    CheckConstraint("source_row_count >= 0 AND accepted_row_count >= 0 AND quarantined_row_count >= 0 AND duplicate_row_count >= 0 AND dq_event_count >= 0", name="counts_nonnegative"),
+    schema=OPS_SCHEMA,
+)
+
+
 quarantined_records = Table(
     "quarantined_records",
     metadata,

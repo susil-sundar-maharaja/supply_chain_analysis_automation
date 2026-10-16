@@ -112,6 +112,14 @@ class Reconciliation:
 
 
 @dataclass(frozen=True)
+class ETLCheckpoint:
+    accepted_sha256: str
+    dq_sha256: str
+    transformation_version: str
+    settings_sha256: str
+
+
+@dataclass(frozen=True)
 class ETLResult:
     ingestion_run_id: UUID
     accepted_dataframe: pd.DataFrame
@@ -120,6 +128,7 @@ class ETLResult:
     reconciliation: Reconciliation
     stage_timings_seconds: Mapping[str, float]
     batch_status: BatchStatus
+    checkpoint: ETLCheckpoint | None = None
 
 
 class ETLBatchError(RuntimeError):
@@ -133,6 +142,15 @@ class ETLBatchError(RuntimeError):
 
 class ETLTechnicalError(RuntimeError):
     """Unexpected filesystem, database, or runtime ETL failure."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.safe_message = message
+
+
+class ETLRecoveryError(RuntimeError):
+    """Read-only replay failed a durable safety check."""
 
     def __init__(self, code: str, message: str) -> None:
         super().__init__(message)

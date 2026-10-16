@@ -30,7 +30,7 @@ def test_pipeline_handoff_and_state_transitions(etl_settings, raw_factory, fake_
     result = ETLPipeline(etl_settings, repository).run(repository.etl_input.ingestion_run_id)
     assert result.batch_status == BatchStatus.READY_FOR_LOADING
     assert result.reconciliation.is_balanced
-    assert [status for status, _ in repository.statuses] == ["VALIDATING", "TRANSFORMING"]
+    assert [status for status, _ in repository.statuses] == ["VALIDATING"]
     assert repository.persisted is result
 
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 import hashlib
 from typing import Iterator
 from uuid import uuid4
@@ -16,12 +17,19 @@ from supply_chain_analytics.etl.models import (
     BatchStatus,
     DQEvent,
     ETLResult,
+    ETLCheckpoint,
+    ETLRecoveryError,
     QuarantineRecord,
     ReasonCode,
     Reconciliation,
     Severity,
 )
 from supply_chain_analytics.etl.repository import ETLRepository
+from supply_chain_analytics.etl.checkpoint import accepted_digest, expected_evidence_digest, settings_digest, transformation_version
+from supply_chain_analytics.etl.pipeline import ETLPipeline
+from supply_chain_analytics.etl.schemas import CANONICAL_COLUMNS
+from supply_chain_analytics.config.settings import Settings
+from tests.etl.conftest import make_raw_rows
 from tests.integration._database import require_integration_database
 
 
@@ -76,6 +84,11 @@ def registered_run(etl_engine: Engine) -> Iterator[tuple[object, object]]:
         )
     yield run_id, file_id
     with etl_engine.begin() as connection:
+        connection.execute(
+            delete(tables.etl_checkpoints).where(
+                tables.etl_checkpoints.c.ingestion_run_id == run_id
+            )
+        )
         connection.execute(
             delete(tables.data_quality_events).where(
                 tables.data_quality_events.c.ingestion_run_id == run_id
@@ -132,15 +145,21 @@ def _rejected_result(run_id, *, invalid_event: bool = False) -> ETLResult:
         removed_duplicate_source_rows=frozenset(),
         error_count=1,
     )
-    return ETLResult(
+    result = ETLResult(
         ingestion_run_id=run_id,
-        accepted_dataframe=pd.DataFrame(),
+        accepted_dataframe=pd.DataFrame(columns=CANONICAL_COLUMNS).rename_axis("source_row_number"),
         quarantined_records=(quarantine,),
         dq_events=(event,),
         reconciliation=reconciliation,
         stage_timings_seconds={"total": 0.01},
         batch_status=BatchStatus.REJECTED,
     )
+    return replace(result, checkpoint=ETLCheckpoint(
+        accepted_sha256=accepted_digest(result.accepted_dataframe),
+        dq_sha256=expected_evidence_digest(result),
+        transformation_version=transformation_version(),
+        settings_sha256=settings_digest(0.10),
+    ))
 
 
 def test_repository_loads_handoff_and_persists_ops_only(
@@ -168,6 +187,9 @@ def test_repository_loads_handoff_and_persists_ops_only(
         ).mappings().one()
         assert run.status == "REJECTED"
         assert run.quarantined_row_count == 1
+        assert connection.scalar(select(func.count()).select_from(tables.etl_checkpoints).where(
+            tables.etl_checkpoints.c.ingestion_run_id == run_id
+        )) == 1
         assert connection.scalar(
             select(func.count()).select_from(tables.quarantined_records).where(
                 tables.quarantined_records.c.ingestion_run_id == run_id
@@ -206,3 +228,47 @@ def test_repository_transaction_rolls_back_all_writes(
                 tables.data_quality_events.c.ingestion_run_id == run_id
             )
         ) == 0
+        assert connection.scalar(select(func.count()).select_from(tables.etl_checkpoints).where(
+            tables.etl_checkpoints.c.ingestion_run_id == run_id
+        )) == 0
+
+
+def test_completed_m4_reconstructs_without_duplicate_evidence(etl_engine: Engine, registered_run, tmp_path) -> None:
+    run_id, file_id = registered_run
+    settings = Settings(_env_file=None, input_folder=tmp_path / "inbox", archive_folder=tmp_path / "archive",
+                        rejected_folder=tmp_path / "rejected", log_folder=tmp_path / "logs")
+    archive = settings.archive_folder / "2026" / "10" / "synthetic.csv"
+    archive.parent.mkdir(parents=True)
+    raw = make_raw_rows(10)
+    raw.loc[2, "order_id"] = " "
+    raw.to_csv(archive, index=False)
+    with etl_engine.begin() as connection:
+        connection.execute(tables.ingestion_files.update().where(tables.ingestion_files.c.file_id == file_id).values(
+            archived_path="archive/2026/10/synthetic.csv",
+            checksum_sha256=hashlib.sha256(archive.read_bytes()).hexdigest(),
+            file_size_bytes=archive.stat().st_size,
+        ))
+    repository = ETLRepository(etl_engine)
+    pipeline = ETLPipeline(settings, repository)
+    original = pipeline.run(run_id)
+    assert original.batch_status == BatchStatus.READY_FOR_LOADING
+    restored = pipeline.reconstruct(run_id)
+    pd.testing.assert_frame_equal(restored.accepted_dataframe, original.accepted_dataframe)
+    repository.persist_result(original)
+    with etl_engine.connect() as connection:
+        assert connection.scalar(select(func.count()).select_from(tables.etl_checkpoints).where(
+            tables.etl_checkpoints.c.ingestion_run_id == run_id
+        )) == 1
+        assert connection.scalar(select(func.count()).select_from(tables.data_quality_events).where(
+            tables.data_quality_events.c.ingestion_run_id == run_id
+        )) == len(original.dq_events)
+        assert connection.scalar(select(func.count()).select_from(tables.quarantined_records).where(
+            tables.quarantined_records.c.ingestion_run_id == run_id
+        )) == len(original.quarantined_records)
+    with etl_engine.begin() as connection:
+        connection.execute(tables.data_quality_events.update().where(
+            tables.data_quality_events.c.ingestion_run_id == run_id
+        ).values(message="altered DQ evidence"))
+    with pytest.raises(ETLRecoveryError) as caught:
+        pipeline.reconstruct(run_id)
+    assert caught.value.code == "DQ_EVIDENCE_MISMATCH"

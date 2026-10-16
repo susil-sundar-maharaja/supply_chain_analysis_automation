@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+import hashlib
 import logging
 from pathlib import Path
 from time import perf_counter
@@ -12,11 +13,14 @@ from uuid import UUID
 import pandas as pd
 
 from supply_chain_analytics.config.settings import Settings
+from supply_chain_analytics.etl.checkpoint import accepted_digest, expected_evidence_digest, settings_digest, transformation_version
 from supply_chain_analytics.etl.models import (
     Action,
     BatchStatus,
     DQEvent,
     ETLBatchError,
+    ETLCheckpoint,
+    ETLRecoveryError,
     ETLResult,
     ETLTechnicalError,
     ReasonCode,
@@ -51,6 +55,26 @@ class Repository(Protocol):
     ) -> None: ...
 
     def persist_result(self, result: ETLResult) -> None: ...
+
+    def load_recovery_evidence(self, ingestion_run_id: UUID): ...
+
+
+class _ReadOnlyReplayRepository:
+    """Feed the established M4 evaluator without touching database state."""
+
+    def __init__(self, etl_input: ETLInput) -> None:
+        self.etl_input = replace(etl_input, status="RECEIVED")
+
+    def load_input(self, ingestion_run_id: UUID) -> ETLInput:
+        if ingestion_run_id != self.etl_input.ingestion_run_id:
+            raise ETLRecoveryError("RUN_ID_MISMATCH", "M4 replay run identity changed")
+        return self.etl_input
+
+    def set_status(self, *args, **kwargs) -> None:
+        pass
+
+    def persist_result(self, result: ETLResult) -> None:
+        pass
 
 
 def _empty_reconciliation() -> Reconciliation:
@@ -93,7 +117,6 @@ class ETLPipeline:
             validate_typed_dataframe(coerced.dataframe)
             timings["schema_and_type_coercion"] = perf_counter() - started
 
-            self.repository.set_status(ingestion_run_id, "TRANSFORMING")
             outcome = evaluate_quality(
                 ingestion_run_id,
                 raw,
@@ -155,12 +178,13 @@ class ETLPipeline:
                     else BatchStatus.READY_FOR_LOADING
                 ),
             )
+            result = self._with_checkpoint(result)
             self.repository.persist_result(result)
             self._log_result(etl_input, result)
             return result
         except ETLBatchError as exc:
             timings["total"] = perf_counter() - overall_started
-            result = self._structural_rejection(ingestion_run_id, exc, timings)
+            result = self._with_checkpoint(self._structural_rejection(ingestion_run_id, exc, timings))
             self.repository.persist_result(result)
             self._log_result(etl_input, result)
             return result
@@ -183,6 +207,73 @@ class ETLPipeline:
             raise ETLTechnicalError(
                 "ETL_TECHNICAL_FAILURE", "Unexpected technical ETL failure"
             ) from exc
+
+    def reconstruct(self, ingestion_run_id: UUID) -> ETLResult:
+        """Rebuild M4 output without writes and compare all durable evidence."""
+        etl_input, checkpoint, run, persisted_dq, event_count, quarantine_count = self.repository.load_recovery_evidence(ingestion_run_id)
+        if checkpoint is None:
+            raise ETLRecoveryError("CHECKPOINT_MISSING", "M4 checkpoint is missing")
+        if run["status"] != "TRANSFORMING" or checkpoint["batch_status"] != BatchStatus.READY_FOR_LOADING:
+            raise ETLRecoveryError("RECOVERY_STATE_INVALID", "M4 run is not ready for loading")
+        if checkpoint["transformation_version"] != transformation_version():
+            raise ETLRecoveryError("TRANSFORMATION_CHANGED", "M4 transformation identity changed")
+        if checkpoint["settings_sha256"] != settings_digest(self.settings.etl_max_quarantine_ratio):
+            raise ETLRecoveryError("SETTINGS_CHANGED", "M4 settings identity changed")
+        if persisted_dq != checkpoint["dq_sha256"] or event_count != checkpoint["dq_event_count"] or quarantine_count != checkpoint["quarantined_row_count"]:
+            raise ETLRecoveryError("DQ_EVIDENCE_MISMATCH", "Persisted M4 DQ evidence changed")
+        keys = ("source_row_count", "accepted_row_count", "quarantined_row_count", "duplicate_row_count")
+        if any(run[key] != checkpoint[key] for key in keys):
+            raise ETLRecoveryError("RUN_COUNTS_MISMATCH", "M4 run counts differ from checkpoint")
+        try:
+            path = self._resolve_archive_path(etl_input.archived_path)
+            self._verify_archive(path, etl_input)
+            replay = ETLPipeline(self.settings, _ReadOnlyReplayRepository(etl_input))
+            result = replay.run(ingestion_run_id)
+            self._verify_archive(path, etl_input)
+        except ETLRecoveryError:
+            raise
+        except Exception as exc:
+            raise ETLRecoveryError("RECONSTRUCTION_FAILED", "M4 archive could not be reconstructed safely") from exc
+        if result.batch_status != BatchStatus.READY_FOR_LOADING:
+            raise ETLRecoveryError("RECONSTRUCTION_REJECTED", "Reconstructed M4 batch is not loadable")
+        if result.checkpoint is None:
+            raise ETLRecoveryError("CHECKPOINT_MISSING", "Reconstructed M4 checkpoint is missing")
+        if result.checkpoint.transformation_version != checkpoint["transformation_version"]:
+            raise ETLRecoveryError("TRANSFORMATION_CHANGED", "M4 transformation identity changed during reconstruction")
+        if result.checkpoint.settings_sha256 != checkpoint["settings_sha256"]:
+            raise ETLRecoveryError("SETTINGS_CHANGED", "M4 settings identity changed during reconstruction")
+        if result.checkpoint.accepted_sha256 != checkpoint["accepted_sha256"]:
+            raise ETLRecoveryError("ACCEPTED_DATA_MISMATCH", "Reconstructed accepted data changed")
+        if result.checkpoint.dq_sha256 != checkpoint["dq_sha256"]:
+            raise ETLRecoveryError("DQ_EVIDENCE_MISMATCH", "Reconstructed DQ evidence changed")
+        metrics = result.reconciliation
+        if (metrics.source_rows, metrics.accepted_rows, metrics.quarantined_rows, metrics.removed_duplicate_rows) != tuple(checkpoint[key] for key in keys):
+            raise ETLRecoveryError("RECONCILIATION_MISMATCH", "Reconstructed M4 counts changed")
+        if run["warning_count"] != metrics.warning_count or run["error_count"] != metrics.error_count:
+            raise ETLRecoveryError("RUN_COUNTS_MISMATCH", "M4 DQ counts changed")
+        return result
+
+    def _with_checkpoint(self, result: ETLResult) -> ETLResult:
+        return replace(result, checkpoint=ETLCheckpoint(
+            accepted_sha256=accepted_digest(result.accepted_dataframe),
+            dq_sha256=expected_evidence_digest(result),
+            transformation_version=transformation_version(),
+            settings_sha256=settings_digest(self.settings.etl_max_quarantine_ratio),
+        ))
+
+    @staticmethod
+    def _verify_archive(path: Path, etl_input: ETLInput) -> None:
+        digest = hashlib.sha256()
+        size = 0
+        try:
+            with path.open("rb") as handle:
+                for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                    size += len(chunk)
+                    digest.update(chunk)
+        except OSError as exc:
+            raise ETLRecoveryError("ARCHIVE_UNAVAILABLE", "M4 archive is unavailable") from exc
+        if size != etl_input.file_size_bytes or digest.hexdigest() != etl_input.checksum_sha256:
+            raise ETLRecoveryError("ARCHIVE_INTEGRITY_MISMATCH", "M4 archive differs from registered source")
 
     def _resolve_archive_path(self, stored_identity: str) -> Path:
         identity = Path(stored_identity)
@@ -240,7 +331,7 @@ class ETLPipeline:
         reconciliation = replace(_empty_reconciliation(), error_count=1)
         return ETLResult(
             ingestion_run_id=ingestion_run_id,
-            accepted_dataframe=pd.DataFrame(columns=CANONICAL_COLUMNS),
+            accepted_dataframe=pd.DataFrame(columns=CANONICAL_COLUMNS).rename_axis("source_row_number"),
             quarantined_records=(),
             dq_events=(event,),
             reconciliation=reconciliation,
