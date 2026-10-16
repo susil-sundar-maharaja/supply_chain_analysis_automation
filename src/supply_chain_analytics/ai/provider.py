@@ -21,7 +21,7 @@ from supply_chain_analytics.ai.models import (
 from supply_chain_analytics.ai.prompts import (
     RESPONSE_FORMAT, DiagnosticStage, EvidenceValidationError, FindingValidationReason,
     OutputValidationError,
-    build_messages, validate_response,
+    build_messages, validate_structured_response,
 )
 
 
@@ -149,7 +149,7 @@ class GroqProvider:
                 raise OutputValidationError(DiagnosticStage.UNEXPECTED_TOOL_CALL)
             if choice.finish_reason != "stop":
                 raise OutputValidationError(DiagnosticStage.UNEXPECTED_RESPONSE_SHAPE)
-            output = validate_response(message.content, snapshot)
+            output = validate_structured_response(message.content, snapshot)
             raw_usage = getattr(response, "usage", None)
             if raw_usage is not None and any(
                 type(getattr(raw_usage, name, None)) is not int

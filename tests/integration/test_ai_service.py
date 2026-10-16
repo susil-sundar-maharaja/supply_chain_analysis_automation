@@ -16,7 +16,8 @@ from supply_chain_analytics.ai.models import (
     TokenUsage, ValidatedInsight,
 )
 from supply_chain_analytics.ai.prompts import (
-    OUTPUT_SCHEMA_VERSION, PROMPT_VERSION, DiagnosticStage, validate_response,
+    OUTPUT_SCHEMA_VERSION, PROMPT_VERSION, DiagnosticStage, FindingValidationReason,
+    validate_response, validate_structured_response,
 )
 from supply_chain_analytics.ai.provider import (
     MODEL_ID, GroqProvider, ProviderFailure, ProviderResult,
@@ -29,6 +30,21 @@ from supply_chain_analytics.database.connection import create_database_engine
 from supply_chain_analytics.kpi.models import AnalyticsFilters
 from tests.ai_generation_support import finding, insight, make_snapshot, sdk_response
 from tests.integration._database import require_integration_database
+
+
+def coded_insight(**changes):
+    value = {
+        "executive_summary": {
+            "observation_code": "EXEC_KPI_AVAILABLE",
+            "uncertainty_code": "NONE",
+            "suggested_check_code": "REVIEW_KPI",
+            "evidence_ids": ["kpi:otif_pct"],
+        },
+        "positive_signals": [], "risks": [], "possible_drivers": [],
+        "recommended_checks": [], "data_quality_caveats": [],
+    }
+    value.update(changes)
+    return value
 
 
 @pytest.fixture
@@ -71,7 +87,8 @@ class FakeProvider:
         if self.failure:
             raise ProviderFailure(self.failure)
         return ProviderResult(
-            validate_response(json.dumps(insight()), snapshot), TokenUsage(11, 7, 18),
+            validate_structured_response(json.dumps(coded_insight()), snapshot),
+            TokenUsage(11, 7, 18),
         )
 
 
@@ -116,6 +133,55 @@ def test_failure_persists_safe_code_and_retry_succeeds(own_run):
     assert success.outcome == GenerationOutcome.SUCCEEDED
     assert success.record.generation_no == 2
     assert provider.calls == 2
+
+
+def test_previous_schema_history_remains_readable_after_new_success(own_run):
+    engine, run_id = own_run
+    snapshot = make_snapshot(run_id)
+    repository = AIInsightRepository(engine)
+    old_identity = GenerationRequestIdentity.for_snapshot(
+        snapshot, model_id=MODEL_ID, prompt_version="m8b-prompt-v3",
+        schema_version="m8b-output-v1",
+    )
+    old_claim = repository.claim(snapshot, old_identity)
+    old_output = validate_response(json.dumps(insight()), snapshot)
+    old_record = repository.mark_succeeded(old_claim.record.generation_id, old_output)
+    current = AIInsightService(engine, provider=FakeProvider()).generate(run_id)
+    assert current.outcome == GenerationOutcome.SUCCEEDED
+    assert current.record.generation_id != old_record.generation_id
+    assert current.record.identity.schema_version == "m8b-output-v2"
+    assert repository.get(old_record.generation_id).validated_output == old_output
+    assert len(repository.history(run_id)) == 2
+
+
+def test_mocked_groq_codes_render_and_persist_without_business_mutation(own_run):
+    engine, run_id = own_run
+    calls = []
+    usage = SimpleNamespace(prompt_tokens=11, completion_tokens=7, total_tokens=18)
+
+    def create(**kwargs):
+        calls.append(kwargs)
+        return sdk_response(json.dumps(coded_insight()), usage=usage)
+
+    client = SimpleNamespace(chat=SimpleNamespace(
+        completions=SimpleNamespace(create=create),
+    ))
+    provider = GroqProvider(SecretStr("synthetic-test-key"), client=client)
+    with engine.connect() as connection:
+        orders_before = connection.execute(select(func.count()).select_from(tables.orders)).scalar_one()
+    result = AIInsightService(engine, provider=provider).generate(run_id)
+    assert result.outcome == GenerationOutcome.SUCCEEDED
+    assert result.record.identity.prompt_version == "m8b-prompt-v4"
+    assert result.record.identity.schema_version == "m8b-output-v2"
+    assert result.record.validated_output.executive_summary.title == "Analytical snapshot"
+    assert result.record.token_usage == TokenUsage(11, 7, 18)
+    assert AIInsightRepository(engine).get(result.record.generation_id).validated_output
+    assert len(calls) == 1
+    with engine.connect() as connection:
+        assert connection.execute(select(tables.ingestion_runs.c.status).where(
+            tables.ingestion_runs.c.ingestion_run_id == run_id,
+        )).scalar_one() == "ANALYTICS_READY"
+        assert connection.execute(select(func.count()).select_from(tables.orders)).scalar_one() == orders_before
 
 
 def test_pending_and_expired_lease(own_run):
@@ -196,9 +262,9 @@ def test_mocked_groq_failure_logs_only_allowlisted_stage(own_run, caplog):
     engine, run_id = own_run
     secret_marker = "synthetic-secret-marker"
     customer_marker = "synthetic-customer-marker"
-    reply = sdk_response(json.dumps(insight(executive_summary=finding(
-        observation=f"{customer_marker} reports OTIF is 50%",
-    ))))
+    invalid = coded_insight()
+    invalid["executive_summary"]["observation_code"] = customer_marker
+    reply = sdk_response(json.dumps(invalid))
     completions = SimpleNamespace(create=lambda **kwargs: reply)
     client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
     provider = GroqProvider(SecretStr(secret_marker), client=client)
@@ -206,14 +272,15 @@ def test_mocked_groq_failure_logs_only_allowlisted_stage(own_run, caplog):
         result = AIInsightService(engine, provider=provider).generate(run_id)
     assert result.outcome == GenerationOutcome.FAILED
     assert result.safe_error_code == SafeErrorCode.INVALID_OUTPUT
-    assert result.diagnostic_stage == DiagnosticStage.UNSUPPORTED_NUMERIC_CLAIM
+    assert result.diagnostic_stage == DiagnosticStage.FINDING_VALIDATION_FAILURE
+    assert result.finding_reason == FindingValidationReason.OBSERVATION_CODE_INVALID
     assert result.record.validated_output is None
     assert result.record.token_usage is None
-    assert "stage=UNSUPPORTED_NUMERIC_CLAIM" in caplog.text
+    assert "stage=FINDING_VALIDATION_FAILURE" in caplog.text
+    assert "finding_reason=OBSERVATION_CODE_INVALID" in caplog.text
     assert str(result.record.generation_id) in caplog.text
     assert secret_marker not in caplog.text
     assert customer_marker not in caplog.text
-    assert "50%" not in caplog.text
     with engine.connect() as connection:
         assert connection.execute(select(tables.ingestion_runs.c.status).where(
             tables.ingestion_runs.c.ingestion_run_id == run_id

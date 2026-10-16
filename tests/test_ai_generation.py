@@ -1,7 +1,7 @@
 """Offline M8-B prompt and Groq adapter tests; no external requests."""
 
 from copy import deepcopy
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 import json
 from types import SimpleNamespace
 from uuid import uuid4
@@ -20,11 +20,13 @@ from supply_chain_analytics.ai.prompts import (
     OUTPUT_JSON_SCHEMA, OUTPUT_SCHEMA_VERSION, PROMPT_VERSION, RESPONSE_FORMAT,
     DiagnosticStage, EvidenceValidationError, FindingValidationReason,
     OutputValidationError, build_messages, validate_evidence, validate_response,
+    validate_structured_response,
 )
 from supply_chain_analytics.ai.provider import (
     GroqProvider, MissingGroqKey, ProviderFailure,
 )
 from supply_chain_analytics.kpi.models import AnalyticsFilters
+from supply_chain_analytics.kpi.service import META
 from tests.ai_generation_support import finding, insight, make_snapshot, sdk_response
 
 
@@ -50,7 +52,28 @@ def fake_provider(*replies, sleep=None):
 
 
 def response(payload=None, **kwargs):
-    return sdk_response(json.dumps(payload or insight()), **kwargs)
+    return sdk_response(json.dumps(coded_insight() if payload is None else payload), **kwargs)
+
+
+def coded_finding(**changes):
+    value = {
+        "observation_code": "EXEC_KPI_AVAILABLE",
+        "uncertainty_code": "NONE",
+        "suggested_check_code": "REVIEW_KPI",
+        "evidence_ids": ["kpi:otif_pct"],
+    }
+    value.update(changes)
+    return value
+
+
+def coded_insight(**changes):
+    value = {
+        "executive_summary": coded_finding(), "positive_signals": [], "risks": [],
+        "possible_drivers": [], "recommended_checks": [],
+        "data_quality_caveats": [],
+    }
+    value.update(changes)
+    return value
 
 
 def status_error(code, retry_after=None):
@@ -65,13 +88,18 @@ def test_strict_schema_all_fields_required_and_empty_arrays():
     schema = OUTPUT_JSON_SCHEMA
     assert schema["type"] == "object" and schema["additionalProperties"] is False
     assert set(schema["properties"]) == set(schema["required"])
-    item = schema["$defs"]["finding"]
-    assert item["additionalProperties"] is False
-    assert set(item["properties"]) == set(item["required"]) == {
-        "title", "observation", "evidence_ids", "uncertainty", "suggested_check",
-    }
+    assert set(schema["$defs"]) == set(schema["required"])
+    for category, item in schema["$defs"].items():
+        assert item["additionalProperties"] is False
+        assert set(item["properties"]) == set(item["required"]) == {
+            "observation_code", "uncertainty_code", "suggested_check_code", "evidence_ids",
+        }
+        assert item["properties"]["observation_code"]["enum"]
+        assert "title" not in item["properties"] and "observation" not in item["properties"]
+        assert category in schema["properties"]
     assert RESPONSE_FORMAT["json_schema"]["strict"] is True
-    assert validate_response(json.dumps(insight()), make_snapshot()).positive_signals == ()
+    assert RESPONSE_FORMAT["json_schema"]["name"] == "m8b_insight_v2"
+    assert validate_structured_response(json.dumps(coded_insight()), make_snapshot()).positive_signals == ()
 
 
 def test_prompt_minimizes_identifiers_and_treats_evidence_as_data():
@@ -96,33 +124,29 @@ def test_prompt_states_local_finding_contract_and_conservative_targets():
     instruction = system["content"]
     for category in OUTPUT_JSON_SCHEMA["required"]:
         assert category in instruction
-    for field in OUTPUT_JSON_SCHEMA["$defs"]["finding"]["required"]:
+    for field in OUTPUT_JSON_SCHEMA["$defs"]["executive_summary"]["required"]:
         assert field in instruction
     for requirement in (
-        "one finding", "arrays that may be empty", "two findings per optional category",
-        "Title and observation must be nonblank", "uncertainty must be nonblank",
-        "one or two distinct evidence IDs", "copied exactly", "Never invent facts",
-        "80 characters for title", "250 for observation", "120 for uncertainty",
-        "120 for suggested_check", "below 2048 UTF-8 bytes", "at most 16 KiB",
-        "numeric statement is allowed only", "exact cited value", "matching unit",
-        "no digits or spelled-out quantities", "calendar dates", "relative date words",
-        "weekday names", "month names", "only when supported by the cited evidence",
-        "concise and qualitative",
+        "Return no prose, values, units, dates", "one mandatory coded finding",
+        "at most two findings each", "exactly one evidence_id", "EXEC_KPI_AVAILABLE",
+        "POS_OTIF_IMPROVED", "RISK_OTIF_BELOW_COMPLETE", "RISK_STOCKOUT_PRESENT",
+        "DRIVER_OTIF_CAUSE_UNVERIFIED", "CHECK_OTIF_RECORDS",
+        "CAVEAT_DQ_EVENT_PRESENT", "not establish", "not exclusively",
     ):
         assert requirement in instruction
 
 
-def test_prompt_version_changes_request_identity_without_schema_change():
+def test_prompt_and_schema_versions_change_request_identity():
     snapshot = make_snapshot()
-    assert PROMPT_VERSION == ai_service.PROMPT_VERSION == "m8b-prompt-v3"
-    assert OUTPUT_SCHEMA_VERSION == ai_service.OUTPUT_SCHEMA_VERSION == "m8b-output-v1"
+    assert PROMPT_VERSION == ai_service.PROMPT_VERSION == "m8b-prompt-v4"
+    assert OUTPUT_SCHEMA_VERSION == ai_service.OUTPUT_SCHEMA_VERSION == "m8b-output-v2"
     current = GenerationRequestIdentity.for_snapshot(
         snapshot, model_id="openai/gpt-oss-20b", prompt_version=PROMPT_VERSION,
         schema_version=OUTPUT_SCHEMA_VERSION,
     )
     previous = GenerationRequestIdentity.for_snapshot(
-        snapshot, model_id="openai/gpt-oss-20b", prompt_version="m8b-prompt-v2",
-        schema_version=OUTPUT_SCHEMA_VERSION,
+        snapshot, model_id="openai/gpt-oss-20b", prompt_version="m8b-prompt-v3",
+        schema_version="m8b-output-v1",
     )
     assert current.request_key != previous.request_key
 
@@ -276,14 +300,14 @@ def test_invalid_optional_finding_rejects_entire_response():
 
 
 def test_finding_reason_reaches_provider_and_bounded_service_log(caplog):
-    provider, _ = fake_provider(response(insight(executive_summary=finding(
-        title="PrivateCustomerMarker", observation="  ",
+    provider, _ = fake_provider(response(coded_insight(executive_summary=coded_finding(
+        observation_code="PrivateCustomerMarker",
     ))))
     with pytest.raises(ProviderFailure) as failure:
         provider.generate(make_snapshot())
     assert failure.value.code == SafeErrorCode.INVALID_OUTPUT
     assert failure.value.diagnostic_stage == DiagnosticStage.FINDING_VALIDATION_FAILURE
-    assert failure.value.finding_reason == FindingValidationReason.OBSERVATION_BLANK
+    assert failure.value.finding_reason == FindingValidationReason.OBSERVATION_CODE_INVALID
     assert str(failure.value) == SafeErrorCode.INVALID_OUTPUT.value
 
     class FakeRepository:
@@ -297,8 +321,8 @@ def test_finding_reason_reaches_provider_and_bounded_service_log(caplog):
         failure.value.finding_reason,
     )
     assert result.outcome == ai_service.GenerationOutcome.FAILED
-    assert result.finding_reason == FindingValidationReason.OBSERVATION_BLANK
-    assert "finding_reason=OBSERVATION_BLANK" in caplog.text
+    assert result.finding_reason == FindingValidationReason.OBSERVATION_CODE_INVALID
+    assert "finding_reason=OBSERVATION_CODE_INVALID" in caplog.text
     assert "PrivateCustomerMarker" not in caplog.text
 
 
@@ -372,7 +396,7 @@ def test_provider_request_and_usage_are_exact_and_offline():
     usage = SimpleNamespace(prompt_tokens=11, completion_tokens=7, total_tokens=18)
     provider, completions = fake_provider(response(usage=usage))
     result = provider.generate(snapshot)
-    assert result.output.executive_summary.title == "Delivery signal"
+    assert result.output.executive_summary.title == "Analytical snapshot"
     assert result.usage.total_tokens == 18
     assert len(completions.calls) == 1
     call = completions.calls[0]
@@ -431,7 +455,10 @@ def test_only_one_bounded_retry_for_429_or_5xx():
 @pytest.mark.parametrize("reply", [
     sdk_response(None), sdk_response("", finish_reason="length"),
     sdk_response("", refusal="refused"), sdk_response("not JSON"),
-    response({**insight(), "risks": [finding(evidence_ids=["unknown"])]}),
+    response({**coded_insight(), "risks": [coded_finding(
+        observation_code="RISK_OTIF_BELOW_COMPLETE",
+        suggested_check_code="REVIEW_DELIVERY", evidence_ids=["unknown"],
+    )]}),
 ])
 def test_provider_refusal_truncation_and_invalid_output(reply):
     provider, completions = fake_provider(reply)
@@ -448,18 +475,18 @@ def test_provider_refusal_truncation_and_invalid_output(reply):
     (sdk_response("", finish_reason="content_filter"), DiagnosticStage.UNEXPECTED_RESPONSE_SHAPE),
     (sdk_response(None), DiagnosticStage.MISSING_CONTENT),
     (sdk_response("not JSON"), DiagnosticStage.JSON_PARSE_FAILURE),
-    (response({**insight(), "other": []}), DiagnosticStage.SCHEMA_VALIDATION_FAILURE),
-    (response(insight(executive_summary=finding(evidence_ids=["unknown"]))),
+    (response({**coded_insight(), "other": []}), DiagnosticStage.SCHEMA_VALIDATION_FAILURE),
+    (response(coded_insight(executive_summary=coded_finding(evidence_ids=["unknown"]))),
      DiagnosticStage.UNKNOWN_EVIDENCE_ID),
-    (response(insight(executive_summary=finding(evidence_ids=["kpi:otif_pct"] * 2))),
+    (response(coded_insight(executive_summary=coded_finding(evidence_ids=["kpi:otif_pct"] * 2))),
      DiagnosticStage.DUPLICATE_EVIDENCE_ID),
-    (response(insight(executive_summary=finding(observation="OTIF is 50%"))),
-     DiagnosticStage.UNSUPPORTED_NUMERIC_CLAIM),
-    (response(insight(executive_summary=finding(observation="Delivery changed in January"))),
-     DiagnosticStage.UNSUPPORTED_DATE_CLAIM),
-    (response(insight(executive_summary=finding(observation="Delivery took hours"))),
-     DiagnosticStage.UNSUPPORTED_UNIT_CLAIM),
-    (response(insight(possible_drivers=[finding()])),
+    (response(coded_insight(executive_summary={**coded_finding(),
+                                             "observation": "OTIF is 50%"})),
+     DiagnosticStage.SCHEMA_VALIDATION_FAILURE),
+    (response(coded_insight(possible_drivers=[coded_finding(
+        observation_code="DRIVER_OTIF_CAUSE_UNVERIFIED",
+        suggested_check_code="REVIEW_DELIVERY",
+    )])),
      DiagnosticStage.FINDING_VALIDATION_FAILURE),
     (sdk_response("x" * 16_385), DiagnosticStage.OUTPUT_SIZE_EXCEEDED),
     (response(usage=SimpleNamespace(prompt_tokens=True, completion_tokens=1, total_tokens=2)),
@@ -600,3 +627,273 @@ def test_numeric_claim_requires_matching_cited_kpi_and_nonnull_value():
         ))), null_snapshot)
     assert failure.value.stage == DiagnosticStage.UNSUPPORTED_NUMERIC_CLAIM
     assert validate_response(json.dumps(insight()), snapshot).executive_summary.title
+
+
+def _snapshot_with_dq(base, count=2):
+    event = EvidenceItem.from_facts(
+        "dq:OUTLIER_FLAG:WARNING", "data_quality_count",
+        {"rule_code": "OUTLIER_FLAG", "severity": "WARNING", "count": count},
+    )
+    result = EvidenceSnapshot(
+        base.associated_run_id, base.captured_at, base.requested_filters_json,
+        base.filter_scopes_json, (*base.items, event),
+    )
+    validate_evidence(result, result.associated_run_id)
+    return result
+
+
+def _all_coded_categories():
+    return coded_insight(
+        positive_signals=[coded_finding(
+            observation_code="POS_OTIF_IMPROVED", evidence_ids=["kpi:otif_pct"],
+        )],
+        risks=[coded_finding(
+            observation_code="RISK_OTIF_BELOW_COMPLETE",
+            suggested_check_code="REVIEW_DELIVERY",
+        ), coded_finding(
+            observation_code="RISK_STOCKOUT_PRESENT", evidence_ids=["kpi:stockout_rate_pct"],
+        )],
+        possible_drivers=[coded_finding(
+            observation_code="DRIVER_OTIF_CAUSE_UNVERIFIED",
+            uncertainty_code="CAUSE_UNVERIFIED", suggested_check_code="REVIEW_DELIVERY",
+        )],
+        recommended_checks=[coded_finding(
+            observation_code="CHECK_OTIF_RECORDS", suggested_check_code="REVIEW_DELIVERY",
+        )],
+        data_quality_caveats=[coded_finding(
+            observation_code="CAVEAT_DQ_EVENT_PRESENT", uncertainty_code="RUN_SCOPED_DQ",
+            suggested_check_code="REVIEW_DQ", evidence_ids=["dq:OUTLIER_FLAG:WARNING"],
+        )],
+    )
+
+
+def test_structured_codes_render_all_six_categories_without_generated_numbers():
+    filters = AnalyticsFilters(start_date=date(2026, 10, 1), end_date=date(2026, 10, 14))
+    snapshot = _snapshot_with_dq(make_snapshot(filters=filters))
+    result = validate_structured_response(json.dumps(_all_coded_categories()), snapshot)
+    assert set(result.as_dict()) == set(OUTPUT_JSON_SCHEMA["required"])
+    assert all(result.as_dict()[name] for name in result.as_dict())
+    assert len(result.risks) == 2
+    assert result.executive_summary.evidence_ids == ("kpi:otif_pct",)
+    assert result.possible_drivers[0].uncertainty
+    for category, value in result.as_dict().items():
+        findings = [value] if category == "executive_summary" else value
+        for item in findings:
+            for field in ("title", "observation", "uncertainty", "suggested_check"):
+                assert not any(char.isdigit() for char in item[field])
+    assert validate_response(json.dumps(result.as_dict()), snapshot) == result
+
+
+def test_mocked_provider_renders_all_six_structured_categories_offline():
+    filters = AnalyticsFilters(start_date=date(2026, 10, 1), end_date=date(2026, 10, 14))
+    snapshot = _snapshot_with_dq(make_snapshot(filters=filters))
+    provider, completions = fake_provider(response(_all_coded_categories()))
+    result = provider.generate(snapshot)
+    assert result.output.positive_signals and result.output.risks
+    assert result.output.possible_drivers and result.output.data_quality_caveats
+    assert len(completions.calls) == 1
+    assert completions.calls[0]["response_format"] == RESPONSE_FORMAT
+
+
+def test_structured_empty_optionals_and_historical_saved_output_remain_valid():
+    snapshot = make_snapshot()
+    current = validate_structured_response(json.dumps(coded_insight()), snapshot)
+    assert all(not getattr(current, category) for category in OUTPUT_JSON_SCHEMA["required"]
+               if category != "executive_summary")
+    historical = ValidatedInsight.from_dict(validate_response(json.dumps(insight()), snapshot).as_dict())
+    historical.validate_for(snapshot)
+    assert historical.executive_summary.title == "Delivery signal"
+    assert current.executive_summary.title == "Analytical snapshot"
+
+
+@pytest.mark.parametrize("key", list(META))
+def test_executive_code_renders_each_m6_kpi_label_from_trusted_metadata(key):
+    snapshot = make_snapshot()
+    result = validate_structured_response(json.dumps(coded_insight(
+        executive_summary=coded_finding(evidence_ids=[f"kpi:{key}"]),
+    )), snapshot)
+    assert META[key][0] in result.executive_summary.observation
+    assert result.executive_summary.evidence_ids == (f"kpi:{key}",)
+
+
+@pytest.mark.parametrize(("payload", "stage", "reason"), [
+    (coded_insight(executive_summary=coded_finding(observation_code="INVENTED")),
+     DiagnosticStage.FINDING_VALIDATION_FAILURE, FindingValidationReason.OBSERVATION_CODE_INVALID),
+    (coded_insight(executive_summary=coded_finding(
+        observation_code="RISK_OTIF_BELOW_COMPLETE", suggested_check_code="REVIEW_DELIVERY")),
+     DiagnosticStage.FINDING_VALIDATION_FAILURE, FindingValidationReason.OBSERVATION_CATEGORY_INVALID),
+    (coded_insight(executive_summary=coded_finding(uncertainty_code="CAUSE_UNVERIFIED")),
+     DiagnosticStage.FINDING_VALIDATION_FAILURE, FindingValidationReason.UNCERTAINTY_CODE_INVALID),
+    (coded_insight(executive_summary=coded_finding(suggested_check_code="REVIEW_DQ")),
+     DiagnosticStage.FINDING_VALIDATION_FAILURE, FindingValidationReason.CHECK_CODE_INVALID),
+    (coded_insight(executive_summary=coded_finding(evidence_ids=["unknown"])),
+     DiagnosticStage.UNKNOWN_EVIDENCE_ID, None),
+    (coded_insight(executive_summary=coded_finding(evidence_ids=["kpi:otif_pct"] * 2)),
+     DiagnosticStage.DUPLICATE_EVIDENCE_ID, None),
+    (coded_insight(executive_summary=coded_finding(evidence_ids=[])),
+     DiagnosticStage.FINDING_VALIDATION_FAILURE, FindingValidationReason.EVIDENCE_REFS_INVALID),
+    (coded_insight(executive_summary={**coded_finding(), "observation": "OTIF is 99%"}),
+     DiagnosticStage.SCHEMA_VALIDATION_FAILURE, None),
+    (coded_insight(executive_summary=None), DiagnosticStage.SCHEMA_VALIDATION_FAILURE, None),
+    ({"risks": []}, DiagnosticStage.SCHEMA_VALIDATION_FAILURE, None),
+])
+def test_structured_schema_codes_and_citations_fail_closed(payload, stage, reason):
+    with pytest.raises(OutputValidationError) as failure:
+        validate_structured_response(json.dumps(payload), make_snapshot())
+    assert failure.value.stage == stage
+    assert failure.value.reason == reason
+    assert "99%" not in str(failure.value)
+
+
+@pytest.mark.parametrize(("code", "evidence_id"), [
+    ("RISK_OTIF_BELOW_COMPLETE", "kpi:stockout_rate_pct"),
+    ("RISK_STOCKOUT_PRESENT", "kpi:otif_pct"),
+    ("RISK_OTIF_BELOW_COMPLETE", "trend:otif_pct:month:2026-10-01"),
+    ("RISK_OTIF_BELOW_COMPLETE", "dq:OUTLIER_FLAG:WARNING"),
+])
+def test_structured_wrong_kpi_domain_or_kind_is_rejected(code, evidence_id):
+    snapshot = _snapshot_with_dq(make_snapshot())
+    payload = coded_insight(risks=[coded_finding(
+        observation_code=code, evidence_ids=[evidence_id],
+        suggested_check_code=("REVIEW_DELIVERY" if code == "RISK_OTIF_BELOW_COMPLETE"
+                              else "REVIEW_KPI"),
+    )])
+    with pytest.raises(OutputValidationError) as failure:
+        validate_structured_response(json.dumps(payload), snapshot)
+    assert failure.value.reason == FindingValidationReason.CODE_EVIDENCE_UNSUPPORTED or (
+        evidence_id.startswith("trend:") and failure.value.stage == DiagnosticStage.UNKNOWN_EVIDENCE_ID
+    )
+
+
+def test_structured_direction_date_scope_null_and_threshold_are_checked():
+    positive = coded_insight(positive_signals=[coded_finding(observation_code="POS_OTIF_IMPROVED")])
+    with pytest.raises(OutputValidationError) as unfiltered:
+        validate_structured_response(json.dumps(positive), make_snapshot())
+    assert unfiltered.value.reason == FindingValidationReason.CODE_EVIDENCE_UNSUPPORTED
+    filters = AnalyticsFilters(start_date=date(2026, 10, 1), end_date=date(2026, 10, 14))
+    base = make_snapshot(filters=filters)
+    reversed_comparison = _snapshot_with_kpi_facts_for(base, {"otif_pct": {"comparison_value": "20.00"}})
+    with pytest.raises(OutputValidationError) as declining:
+        validate_structured_response(json.dumps(positive), reversed_comparison)
+    assert declining.value.reason == FindingValidationReason.CODE_EVIDENCE_UNSUPPORTED
+    wrong_period = _snapshot_with_kpi_facts_for(base, {"otif_pct": {
+        "period_start": "2026-09-01",
+    }})
+    with pytest.raises(OutputValidationError) as mismatched_dates:
+        validate_structured_response(json.dumps(positive), wrong_period)
+    assert mismatched_dates.value.reason == FindingValidationReason.CODE_EVIDENCE_UNSUPPORTED
+    null_value = _snapshot_with_kpi_facts({"otif_pct": {"value": None}})
+    with pytest.raises(OutputValidationError) as unavailable:
+        validate_structured_response(json.dumps(coded_insight()), null_value)
+    assert unavailable.value.reason == FindingValidationReason.CODE_EVIDENCE_UNSUPPORTED
+    complete = _snapshot_with_kpi_facts({"otif_pct": {"value": "100.00"}})
+    risk = coded_insight(risks=[coded_finding(
+        observation_code="RISK_OTIF_BELOW_COMPLETE", suggested_check_code="REVIEW_DELIVERY",
+    )])
+    with pytest.raises(OutputValidationError) as no_risk:
+        validate_structured_response(json.dumps(risk), complete)
+    assert no_risk.value.reason == FindingValidationReason.CODE_EVIDENCE_UNSUPPORTED
+
+
+def _snapshot_with_kpi_facts_for(base, changes):
+    items = []
+    for item in base.items:
+        key = item.evidence_id.removeprefix("kpi:")
+        if item.kind == "kpi" and key in changes:
+            facts = item.as_dict()["facts"]
+            facts.update(changes[key])
+            item = EvidenceItem.from_facts(item.evidence_id, "kpi", facts)
+        items.append(item)
+    changed = EvidenceSnapshot(
+        base.associated_run_id, base.captured_at,
+        base.requested_filters_json, base.filter_scopes_json, tuple(items),
+    )
+    validate_evidence(changed, changed.associated_run_id)
+    return changed
+
+
+def test_invalid_optional_code_rejects_entire_structured_response():
+    payload = coded_insight(risks=[coded_finding(
+        observation_code="RISK_OTIF_BELOW_COMPLETE", suggested_check_code="REVIEW_DELIVERY",
+    ), coded_finding(
+        observation_code="RISK_STOCKOUT_PRESENT", evidence_ids=["kpi:otif_pct"],
+    )])
+    with pytest.raises(OutputValidationError) as failure:
+        validate_structured_response(json.dumps(payload), make_snapshot())
+    assert failure.value.reason == FindingValidationReason.CODE_EVIDENCE_UNSUPPORTED
+
+
+def test_rendered_kpi_values_come_from_saved_m6_evidence():
+    from supply_chain_analytics.dashboard.ai_adapter import resolve_evidence
+
+    snapshot = make_snapshot()
+    rendered = validate_structured_response(json.dumps(coded_insight()), snapshot)
+    reference = resolve_evidence(SimpleNamespace(evidence_snapshot=snapshot),
+                                 rendered.executive_summary.evidence_ids)[0]
+    saved = next(item for item in snapshot.items if item.evidence_id == reference.evidence_id)
+    facts = saved.as_dict()["facts"]
+    assert str(facts["value"]) in reference.lines[0]
+    assert facts["unit"] in reference.lines[0]
+    assert facts["date_basis"] in reference.lines[1]
+    assert str(facts["value"]) not in rendered.executive_summary.observation
+
+
+def test_mocked_structured_provider_service_transitions_stay_offline(monkeypatch):
+    snapshot = make_snapshot()
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def execute(self, statement):
+            return SimpleNamespace(scalar_one_or_none=lambda: "ANALYTICS_READY")
+
+    class FakeEngine:
+        def connect(self):
+            return FakeConnection()
+
+    class FakeRepository:
+        def __init__(self):
+            self.saved = None
+            self.failed = None
+
+        def claim(self, evidence, identity):
+            assert identity.prompt_version == "m8b-prompt-v4"
+            assert identity.schema_version == "m8b-output-v2"
+            return SimpleNamespace(
+                disposition=ai_service.ClaimDisposition.CREATED,
+                record=SimpleNamespace(generation_id=uuid4()),
+            )
+
+        def mark_succeeded(self, generation_id, output, usage):
+            self.saved = (generation_id, output, usage)
+            return SimpleNamespace(generation_id=generation_id, validated_output=output)
+
+        def mark_failed(self, generation_id, code):
+            self.failed = (generation_id, code)
+            return SimpleNamespace(generation_id=generation_id, safe_error_code=code)
+
+    monkeypatch.setattr(ai_service, "build_evidence", lambda engine, run_id, filters: snapshot)
+    successful = FakeRepository()
+    provider, completions = fake_provider(response())
+    result = ai_service.AIInsightService(
+        FakeEngine(), provider=provider, repository=successful,
+    ).generate(snapshot.associated_run_id)
+    assert result.outcome == ai_service.GenerationOutcome.SUCCEEDED
+    assert successful.saved[1].executive_summary.title == "Analytical snapshot"
+    assert successful.failed is None and len(completions.calls) == 1
+
+    failed = FakeRepository()
+    invalid = coded_insight(executive_summary=coded_finding(observation_code="PRIVATE_MARKER"))
+    provider, completions = fake_provider(response(invalid))
+    result = ai_service.AIInsightService(
+        FakeEngine(), provider=provider, repository=failed,
+    ).generate(snapshot.associated_run_id)
+    assert result.outcome == ai_service.GenerationOutcome.FAILED
+    assert result.safe_error_code == SafeErrorCode.INVALID_OUTPUT
+    assert result.finding_reason == FindingValidationReason.OBSERVATION_CODE_INVALID
+    assert failed.failed[1] == SafeErrorCode.INVALID_OUTPUT
+    assert failed.saved is None and len(completions.calls) == 1
