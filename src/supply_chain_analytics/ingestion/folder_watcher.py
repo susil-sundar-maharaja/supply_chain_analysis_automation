@@ -20,6 +20,7 @@ from supply_chain_analytics.database.connection import create_database_engine
 from supply_chain_analytics.ingestion.errors import IngestionError
 from supply_chain_analytics.ingestion.repository import IngestionRepository
 from supply_chain_analytics.ingestion.service import IngestionService
+from supply_chain_analytics.orchestration.worker import PipelineWorker, WorkerUnavailable
 from supply_chain_analytics.utils.logging_config import configure_logging
 
 
@@ -56,9 +57,11 @@ class FolderWatcher:
         *,
         observer: BaseObserver | None = None,
         queue_size: int = 1024,
+        pipeline_worker: PipelineWorker | None = None,
     ) -> None:
         self.settings = settings
         self.service = service
+        self.pipeline_worker = pipeline_worker
         self.observer = observer or create_observer(settings)
         self.queue: Queue[Path | object] = Queue(maxsize=queue_size)
         self._active_paths: set[str] = set()
@@ -90,19 +93,32 @@ class FolderWatcher:
         if self._started:
             return
         self.service.ensure_directories()
-        handler = CandidateEventHandler(self.enqueue)
-        self.observer.schedule(
-            handler, str(self.settings.input_folder), recursive=False
-        )
-        self._worker.start()
-        self.observer.start()
-        self._started = True
+        if self.pipeline_worker is not None:
+            self.pipeline_worker.start()
+        try:
+            handler = CandidateEventHandler(self.enqueue)
+            self.observer.schedule(
+                handler, str(self.settings.input_folder), recursive=False
+            )
+            self._worker.start()
+            self.observer.start()
+            self._started = True
 
-        for candidate in self.service.recovery_candidates():
-            self.enqueue(candidate)
-        for candidate in self.settings.input_folder.iterdir():
-            if candidate.is_file() or candidate.is_symlink():
+            for candidate in self.service.recovery_candidates():
                 self.enqueue(candidate)
+            for candidate in self.settings.input_folder.iterdir():
+                if candidate.is_file() or candidate.is_symlink():
+                    self.enqueue(candidate)
+        except Exception:
+            if self._started:
+                self.stop()
+            else:
+                if self._worker.is_alive():
+                    self.queue.put(_STOP)
+                    self._worker.join()
+                if self.pipeline_worker is not None:
+                    self.pipeline_worker.stop()
+            raise
 
     def stop(self) -> None:
         if not self._started:
@@ -111,6 +127,8 @@ class FolderWatcher:
         self.observer.join()
         self.queue.put(_STOP)
         self._worker.join()
+        if self.pipeline_worker is not None:
+            self.pipeline_worker.stop()
         self._started = False
 
     def _work(self) -> None:
@@ -121,7 +139,12 @@ class FolderWatcher:
                     return
                 path = Path(item)
                 try:
-                    self.service.process(path)
+                    result = self.service.process(path)
+                    if (self.pipeline_worker is not None
+                            and result is not None
+                            and result.ready_for_future_etl
+                            and result.run_id is not None):
+                        self.pipeline_worker.enqueue(result.run_id)
                 except IngestionError as exc:
                     LOGGER.error(
                         "stage=processing source=folder filename=%s outcome=failed "
@@ -163,6 +186,7 @@ def main() -> int:
     watcher = FolderWatcher(
         settings,
         IngestionService(settings, IngestionRepository(engine)),
+        pipeline_worker=PipelineWorker(engine, settings),
     )
     stop_requested = Event()
 
@@ -179,7 +203,8 @@ def main() -> int:
             extra={"run_id": "-"},
         )
         while not stop_requested.wait(0.5):
-            pass
+            if watcher.pipeline_worker is not None and not watcher.pipeline_worker.is_alive:
+                raise WorkerUnavailable("M9-A2 worker stopped; ingestion watcher is shutting down")
     except KeyboardInterrupt:
         pass
     finally:

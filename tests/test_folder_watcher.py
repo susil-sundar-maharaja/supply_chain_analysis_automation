@@ -3,6 +3,8 @@ from __future__ import annotations
 from pathlib import Path
 from threading import Event
 from typing import Any
+from types import SimpleNamespace
+from uuid import uuid4
 
 from watchdog.events import FileCreatedEvent, FileModifiedEvent, FileMovedEvent
 from watchdog.observers.polling import PollingObserver
@@ -51,6 +53,23 @@ class FakeService:
     def process(self, path: Path) -> None:
         self.processed.append(path)
         self.processed_event.set()
+
+
+class FakePipelineWorker:
+    def __init__(self) -> None:
+        self.started = False
+        self.stopped = False
+        self.received = []
+
+    def start(self) -> None:
+        self.started = True
+
+    def enqueue(self, run_id) -> bool:
+        self.received.append(run_id)
+        return True
+
+    def stop(self) -> None:
+        self.stopped = True
 
 
 def settings_for(tmp_path: Path, *, polling: bool = False) -> Settings:
@@ -107,6 +126,27 @@ def test_polling_observer_selection(tmp_path: Path) -> None:
         assert isinstance(observer, PollingObserver)
     finally:
         observer.stop()
+
+
+def test_only_new_received_run_is_handed_to_pipeline(tmp_path: Path) -> None:
+    settings = settings_for(tmp_path)
+    run_id = uuid4()
+    service = FakeService(settings)
+    results = iter((
+        SimpleNamespace(run_id=run_id, ready_for_future_etl=True),
+        SimpleNamespace(run_id=uuid4(), ready_for_future_etl=False),
+    ))
+    service.process = lambda path: next(results)
+    pipeline = FakePipelineWorker()
+    watcher = FolderWatcher(settings, service, observer=FakeObserver(),
+                            pipeline_worker=pipeline)
+    watcher.start()
+    watcher.enqueue(settings.input_folder / "first.csv")
+    watcher.enqueue(settings.input_folder / "duplicate.csv")
+    watcher.queue.join()
+    watcher.stop()
+    assert pipeline.received == [run_id]
+    assert pipeline.started and pipeline.stopped
 
 
 def test_native_windows_observer_is_default(tmp_path: Path) -> None:

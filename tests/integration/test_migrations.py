@@ -20,6 +20,7 @@ EXPECTED_TABLES = {
     "ops": {
         "ingestion_files",
         "ingestion_runs",
+        "etl_checkpoints",
         "quarantined_records",
         "data_quality_events",
         "ai_insight_generations",

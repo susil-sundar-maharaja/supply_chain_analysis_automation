@@ -9,6 +9,7 @@ from supply_chain_analytics.database import tables
 EXPECTED_TABLES = {
     "ops.ingestion_files",
     "ops.ingestion_runs",
+    "ops.etl_checkpoints",
     "ops.quarantined_records",
     "ops.data_quality_events",
     "ops.ai_insight_generations",
@@ -41,6 +42,7 @@ def test_business_and_internal_primary_keys() -> None:
     expected = {
         tables.ingestion_files: ["file_id"],
         tables.ingestion_runs: ["ingestion_run_id"],
+        tables.etl_checkpoints: ["ingestion_run_id"],
         tables.quarantined_records: ["quarantine_id"],
         tables.data_quality_events: ["event_id"],
         tables.ai_insight_generations: ["generation_id"],
