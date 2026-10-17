@@ -157,6 +157,33 @@ def test_invalid_file_is_rejected_with_reason_sidecar(
     assert repository.update_details[result.run_id]["status"] == "REJECTED"
 
 
+def test_rejected_file_is_copied_into_destination_before_source_removal(
+    ingestion: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service, _, settings = ingestion
+    source = write_input(settings, "invalid.txt", b"synthetic invalid input")
+    original_replace = os.replace
+    copied_file = False
+
+    def observe_replace(src: os.PathLike[str], dst: os.PathLike[str]) -> None:
+        nonlocal copied_file
+        if Path(dst).suffix == ".txt":
+            assert Path(src).parent == settings.rejected_folder
+            assert Path(src).read_bytes() == b"synthetic invalid input"
+            assert source.exists()
+            copied_file = True
+        original_replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", observe_replace)
+    result = service.process(source)
+
+    assert result.status == "REJECTED"
+    assert copied_file
+    assert not source.exists()
+    rejected = next(settings.rejected_folder.glob("*.txt"))
+    assert rejected.read_bytes() == b"synthetic invalid input"
+
+
 @pytest.mark.parametrize("name", ["copy.tmp", "copy.part", "~$orders.csv"])
 def test_temporary_noise_is_ignored(ingestion: Any, name: str) -> None:
     service, repository, settings = ingestion

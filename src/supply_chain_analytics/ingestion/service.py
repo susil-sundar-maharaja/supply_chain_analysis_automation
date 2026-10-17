@@ -542,19 +542,16 @@ class IngestionService:
     ) -> None:
         self.settings.rejected_folder.mkdir(parents=True, exist_ok=True)
         destination = self.settings.rejected_folder / f"{uuid4().hex}__{safe_name}"
+        temporary = destination.with_name(f".{destination.name}.tmp")
         try:
-            os.replace(source, destination)
-        except OSError:
-            temporary = destination.with_name(f".{destination.name}.tmp")
-            try:
-                with source.open("rb") as input_file, temporary.open("xb") as output_file:
-                    shutil.copyfileobj(input_file, output_file, length=1024 * 1024)
-                    output_file.flush()
-                    os.fsync(output_file.fileno())
-                os.replace(temporary, destination)
-                source.unlink()
-            finally:
-                temporary.unlink(missing_ok=True)
+            with source.open("rb") as input_file, temporary.open("xb") as output_file:
+                shutil.copyfileobj(input_file, output_file, length=1024 * 1024)
+                output_file.flush()
+                os.fsync(output_file.fileno())
+            os.replace(temporary, destination)
+            source.unlink()
+        finally:
+            temporary.unlink(missing_ok=True)
         reason = {
             "ingestion_run_id": str(run_id),
             "original_filename": safe_name,
