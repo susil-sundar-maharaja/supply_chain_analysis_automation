@@ -11,9 +11,9 @@
 | Canonical format | Markdown |
 | Status | Active implementation source of truth |
 | Architecture version | Folder-only ingestion architecture |
-| Current delivery status | M1-M8 complete; M9 next / not started |
-| Latest implementation baseline | `7be0f7b82201bd5f6858097390b190327c0594f1` |
-| Current Alembic revision | `a91d6e4c2b8f` |
+| Current delivery status | M1-M9 complete; M10 next / not started |
+| Latest implementation baseline | `85825502db863da492002e0c168100a0dc6ff232` |
+| Current primary Alembic revision | `d4f82c9a17b3` |
 
 This document is the single canonical product and implementation specification. Earlier PRDs that included email or Gmail ingestion are superseded and are not part of the active repository documentation set.
 
@@ -25,7 +25,7 @@ Manufacturing businesses receive large operational CSV datasets covering orders,
 
 The product automates the path from one local file drop to trustworthy operational analytics. A business or demonstration user places a CSV in `data/inbox/`; the system detects it, protects against partial or duplicate intake, archives the immutable source, validates and transforms its records, loads PostgreSQL, calculates KPIs, refreshes a database-backed dashboard, and optionally generates grounded AI explanations.
 
-The primary objective is **zero-touch analytics after file drop**. The only ingestion channel is the monitored local folder. M8 AI insight generation is currently manual; M9 owns future automatic downstream orchestration.
+The primary objective is **zero-touch analytics after file drop**. The only ingestion channel is the monitored local folder. M9 connects the implemented downstream stages; automatic M8 insight generation is optional and disabled by default, while manual generation remains available.
 
 Core design principles:
 
@@ -52,7 +52,7 @@ The user copies or drops one CSV directly into `data/inbox/`. The system then:
 10. Quarantines unsafe records with reasons and run traceability.
 11. Refreshes KPI-ready database state.
 12. Allows the dashboard to query the updated PostgreSQL state.
-13. Optionally requests aggregate operational insights through the dashboard's manual `Generate Insights` action; automatic triggering is planned for M9.
+13. Optionally generates aggregate operational insights automatically when `AUTOMATIC_AI_GENERATION` is enabled, or through the dashboard's manual `Generate Insights` action.
 
 No email, mailbox, or remote API intake is part of the journey. No CSV-to-JSON intermediate conversion is required.
 
@@ -412,15 +412,15 @@ M7 delivered seven functional pages and an AI Insights placeholder; M8 made the 
 
 ## 16. AI Insights
 
-The implemented provider is Groq API with model `openai/gpt-oss-20b`, prompt `m8b-prompt-v5`, and strict output schema `m8b-output-v3`. A user clicks `Generate Insights` for the latest `ANALYTICS_READY` run. M8 captures an at-most-16-KiB M6 evidence snapshot, including selected KPI results, bounded trends and breakdowns, and run-scoped DQ counts. KPI evidence is **cumulative analytics at capture**, associated with the selected run; it does not necessarily describe only that run's rows. Raw CSV, customer identities, and full source records are not sent to Groq.
+The implemented provider is Groq API with model `openai/gpt-oss-20b`, prompt `m8b-prompt-v5`, and strict output schema `m8b-output-v3`. A user can click `Generate Insights` for the latest eligible analytical run (`ANALYTICS_READY`, `AI_PENDING`, or `COMPLETED`). M9 can call the same M8 service automatically when `AUTOMATIC_AI_GENERATION` is enabled; it defaults to disabled. M8 captures an at-most-16-KiB M6 evidence snapshot, including selected KPI results, bounded trends and breakdowns, and run-scoped DQ counts. KPI evidence is **cumulative analytics at capture**, associated with the selected run; it does not necessarily describe only that run's rows. Raw CSV, customer identities, and full source records are not sent to Groq.
 
 Groq selects from seven approved observation codes across six required category fields: `executive_summary`, `positive_signals`, `risks`, `possible_drivers`, `recommended_checks`, and `data_quality_caveats`. `executive_summary` is mandatory; the five optional category arrays may be empty. Each coded finding cites an evidence ID. Python checks the code, category, evidence kind, KPI/domain, value conditions, and applicable filter/date semantics. It derives the suggested-check code from the validated observation code and renders all advisory wording deterministically. Groq does not supply arbitrary finding prose, KPI numbers, units, dates, or suggested-check codes. The AI cannot claim unsupported causation, mutate authoritative data, or replace M6 KPI calculations.
 
-M8 stores separate AI generation records with `PENDING`, `SUCCEEDED`, or `FAILED` states, an evidence snapshot, safe failure code, and token usage when available. Request identity includes run, filters, evidence, model, prompt, and schema versions. Matching successful requests are reused; prior attempts remain in history. A dashboard reload reads saved output without another provider call. Invalid output and provider failure are nonblocking and do not change business records or the ingestion run's `ANALYTICS_READY` state. Future automatic generation belongs to M9.
+M8 stores separate AI generation records with `PENDING`, `SUCCEEDED`, or `FAILED` states, an evidence snapshot, safe failure code, and token usage when available. Request identity includes run, filters, evidence, model, prompt, and schema versions. Matching successful requests are reused; prior attempts remain in history. A dashboard reload reads saved output without another provider call. Invalid output and provider failure are nonblocking and do not change business records. M9 can advance a loaded run through `AI_PENDING` to `COMPLETED`; a recorded known AI failure remains visible in generation history, and ambiguous provider outcomes require manual review without automatic replay. `COMPLETED` means pipeline processing ended, not that AI succeeded.
 
 ## 17. Automation State Model
 
-The complete later-stage state model is:
+The implemented later-stage state model is:
 
 ```text
 RECEIVED
@@ -428,13 +428,13 @@ RECEIVED
   -> TRANSFORMING
   -> LOADING
   -> ANALYTICS_READY
-  -> AI_PENDING
-  -> COMPLETED
+     -> COMPLETED (automatic AI disabled)
+     -> AI_PENDING -> COMPLETED (automatic AI enabled; recorded success or known failure)
 ```
 
 Terminal or error states are `DUPLICATE`, `REJECTED`, and `FAILED`.
 
-M1-M3 implement receipt-level `RECEIVED`, `DUPLICATE`, `REJECTED`, and `FAILED`. M4 implements `VALIDATING`, `TRANSFORMING`, and ETL reconciliation. M5 implements `TRANSFORMING -> LOADING -> ANALYTICS_READY` and load reconciliation. M8 leaves ingestion runs at `ANALYTICS_READY` and records AI generation status separately. `AI_PENDING`, `COMPLETED`, and full transition orchestration remain future M9 work.
+M1-M3 implement receipt-level `RECEIVED`, `DUPLICATE`, `REJECTED`, and `FAILED`. M4 implements `VALIDATING`, `TRANSFORMING`, and ETL reconciliation. M5 implements `TRANSFORMING -> LOADING -> ANALYTICS_READY` and load reconciliation. M8 stores AI generation status separately. M9 implements guarded `ANALYTICS_READY`, `AI_PENDING`, and `COMPLETED` transitions. Loaded analytics remain valid if AI fails; an unresolved AI attempt remains for manual review rather than automatic replay.
 
 State transitions must be durable, timestamped, monotonic for a normal attempt, and safe to resume. A deterministic validation rejection is not retried as a transient technical failure.
 
@@ -555,13 +555,15 @@ Final live Groq generation, persistence, and populated desktop/mobile dashboard 
 
 ### M9 - End-to-End Automation
 
-**Status: NOT STARTED / NEXT**
+**Status: COMPLETE**
 
-Scope: complete state machine, ingestion-to-ETL-to-database-to-KPI-to-AI flow, retry/recovery, downstream triggering, and dashboard readiness/status.
+Delivered: a bounded worker receives persisted M3 run IDs from the folder watcher and sweeps incomplete runs on startup; PostgreSQL advisory locking prevents concurrent workers and lock loss stops processing. M4 persists `ops.etl_checkpoints` atomically with DQ evidence and its stage transition. Reconstruction verifies archived source integrity, transformation and settings identity, accepted-data and DQ fingerprints, and counts before M5 receives rows. Missing legacy checkpoints or mismatches require manual recovery; repeated processing does not duplicate DQ evidence. M5 loads transactionally and idempotently, M6 verifies KPI readiness, and optional automatic AI reuses M8 while preserving manual generation and loaded analytics.
+
+Migration `d4f82c9a17b3` added `ops.etl_checkpoints` and was applied and verified on primary `supply_chain_analytics` after a complete backup and isolated restore test. All four M6 views remained unchanged. M9-C isolated regression: 460 passed, 5 opt-in skipped; focused verification separately passed 97 tests. Two older M8 integration modules were excluded from the current-schema regression and separately passed 13 tests at their pinned `a91d6e4c2b8f` revision. Primary watcher acceptance loaded 3 of 3 source rows, quarantined 0, inserted 36 analytics rows, passed all 6 KPI queries, and ended `COMPLETED`; a worker restart added no duplicates. Automatic AI was disabled, no Groq call occurred, and dashboard read-only checks passed. Cleanup removed exactly 41 test-owned database rows and the verified archive; all 18 application tables returned to the original zero-row baseline, the four M6 views and migration revision remained unchanged, PostgreSQL smoke passed, and the verified backup was retained. Live automatic Groq generation was not part of primary acceptance.
 
 ### M10 - Hardening and Interview Demo
 
-**Status: NOT STARTED**
+**Status: NEXT / NOT STARTED**
 
 Scope: 100,000-row performance test, failure simulations, security audit, final documentation, architecture diagrams, clean demo reset, scripted interview walkthrough, and acceptance testing.
 

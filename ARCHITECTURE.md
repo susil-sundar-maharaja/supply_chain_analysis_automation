@@ -6,9 +6,8 @@ This document describes how technical components connect, where data is owned, a
 
 ## 2. Architecture Status Legend
 
-- **IMPLEMENTED:** Present in the verified M1-M8 baseline.
-- **NEXT:** M9 end-to-end automation, not started.
-- **PLANNED:** M10 hardening/demo, not started.
+- **IMPLEMENTED:** Present in the verified M1-M9 baseline.
+- **NEXT:** M10 hardening/demo, not started.
 
 ## 3. System Context
 
@@ -17,7 +16,7 @@ The business or data user supplies one CSV through the monitored local folder. T
 ```mermaid
 flowchart LR
     U[Business or data user] --> I[data/inbox]
-    I --> A[Python application]
+    I --> A[Folder watcher and M9 worker]
     A --> P[(PostgreSQL)]
     P --> V[M6 row-safe analytical views - IMPLEMENTED]
     V --> K[M6 KPI/query service - IMPLEMENTED]
@@ -25,6 +24,7 @@ flowchart LR
     P -->|ops read-only| S
     K --> G[Bounded M8 evidence snapshot - IMPLEMENTED]
     S -->|manual Generate Insights| G
+    A -->|optional automatic request| G
     G --> R[Groq structured codes - M8 IMPLEMENTED]
     R --> X[Python evidence validation and advisory rendering]
     X --> H[(Saved AI generation history)]
@@ -33,54 +33,54 @@ flowchart LR
 
 ## 4. End-to-End Architecture
 
-Implemented components extend from immutable archive and run registration through ETL/DQ, normalized PostgreSQL loading, the read-only M6 KPI layer, the M7 dashboard, and manual M8 AI Insights. Full cross-stage automation remains M9 work, and M10 hardening/demo is planned.
+Implemented components extend from immutable archive and run registration through durable ETL/DQ checkpoints, normalized PostgreSQL loading, the read-only M6 KPI layer, the M7 dashboard, and manual or optional automatic M8 AI Insights. M9 connects those stages; M10 hardening/demo is next.
 
 ```mermaid
 flowchart LR
     C[CSV] --> I[data/inbox]
     I --> W[Folder watcher - IMPLEMENTED]
-    W --> S[IngestionService - IMPLEMENTED]
-    S --> V[File validation - IMPLEMENTED]
-    V --> H[SHA-256 and idempotency - IMPLEMENTED]
-    H --> A[Immutable archive - IMPLEMENTED]
-    A --> E[ETL and DQ - IMPLEMENTED]
-    E --> T[Accepted validated ETLResult - IMPLEMENTED]
-    T --> L[Relational loader - IMPLEMENTED]
-    L --> P[(PostgreSQL analytics - IMPLEMENTED)]
-    P --> AV[M6 row-safe analytical views - IMPLEMENTED]
-    AV --> K[KPI/query service - IMPLEMENTED]
-    K --> D[Streamlit and Plotly - M7 IMPLEMENTED]
+    W --> S[M3 ingestion, SHA-256, idempotency and archive]
+    S -->|persisted run ID| O[M9 bounded worker and recovery sweep]
+    O --> E[M4 ETL and DQ]
+    E --> C[(ops.etl_checkpoints and DQ evidence)]
+    C -->|verified reconstruction on restart| L[M5 transactional loader]
+    E -->|accepted rows| L
+    L --> P[(PostgreSQL analytics)]
+    P --> AV[M6 analytical views]
+    AV --> K[M6 KPI readiness and query service]
+    K --> D[M7 Streamlit dashboard]
     P -->|ops read-only| D
-    K --> G[Bounded M8 evidence - IMPLEMENTED]
+    K --> G[M8 bounded evidence]
     D -->|manual request| G
+    O -->|optional automatic request| G
     G --> R[Groq approved codes and evidence IDs]
-    R --> V[Python validation and deterministic rendering]
-    V --> H[(ops.ai_insight_generations)]
+    R --> X[Python validation and advisory rendering]
+    X --> H[(ops.ai_insight_generations)]
     H --> D
 ```
 
 ## 5. Data Ownership
 
 - **Raw file:** The archived CSV is immutable audit and replay input.
-- **Operational metadata:** The PostgreSQL `ops` schema owns file identity, runs, DQ evidence, and quarantine lifecycle.
+- **Operational metadata:** The PostgreSQL `ops` schema owns file identity, runs, DQ evidence, quarantine lifecycle, and M4 recovery checkpoints.
 - **Authoritative cleaned business data:** The PostgreSQL `analytics` schema owns normalized accepted records after M5.
 - **Quarantine and DQ:** `ops` records why a row was corrected, flagged, excluded, or quarantined.
 - **KPI outputs:** Deterministic derived analytical contracts own formulas, denominators, exclusions, and drill-down reconciliation.
 - **AI output:** `ops.ai_insight_generations` stores advisory snapshots, output, and generation history separately from ingestion-run status; it cannot modify authoritative data or replace deterministic KPIs.
 
-## 6. Current Implemented Architecture - M1 to M8
+## 6. Current Implemented Architecture - M1 to M9
 
 **IMPLEMENTED:** Typed settings resolve project-relative paths and protect the database URL as a secret. Standard logging writes structured context to console and rotating local files with basic credential redaction. The database layer provides a lazy PostgreSQL engine, SQLAlchemy Core metadata, schema-qualified tables, Alembic migrations, and a connection smoke test.
 
-The folder watcher performs a non-recursive startup scan and translates create, modify, and move notifications into a bounded queue. A single worker calls the reusable `IngestionService`; event handlers do not process files. `IngestionService` owns path safety, file stability, file-level validation, streaming SHA-256, archive integrity, rejection, cleanup, and restart recovery. `IngestionRepository` owns M3 persistence and does not write analytics business tables.
+The folder watcher performs a non-recursive startup scan and translates create, modify, and move notifications into a bounded queue. Its ingestion thread calls the reusable `IngestionService`, then passes persisted run IDs to the separate bounded `PipelineWorker`; event handlers do not process files. `IngestionService` owns path safety, file stability, file-level validation, streaming SHA-256, archive integrity, rejection, cleanup, and intake restart recovery. `IngestionRepository` owns M3 persistence and does not write analytics business tables.
 
-M4 reads an immutable archived CSV, validates and transforms it deterministically, returns accepted validated data in an `ETLResult`, and persists DQ/quarantine evidence only in `ops`. It preserves source-row identity and does not write analytics business tables.
+M4 reads an immutable archived CSV, validates and transforms it deterministically, returns accepted validated data in an `ETLResult`, and atomically persists DQ/quarantine evidence, the run transition, and an `ops.etl_checkpoints` recovery record. The checkpoint includes accepted-data and DQ fingerprints, transformation/settings identity, and reconciliation counts. It preserves source-row identity and does not write analytics business tables.
 
 M5 consumes the validated `ETLResult`, maps all 69 canonical columns into 12 normalized analytics tables, and loads them through transaction-scoped temporary tables, psycopg COPY, and set-based PostgreSQL merges. Conservative master merging, immutable facts, conflict and FK validation, per-table reconciliation, and successful-run idempotency execute inside one atomic batch transaction.
 
 M6 adds 20 canonical KPI contracts over PostgreSQL using parameterized SQLAlchemy aggregate queries and four row-safe analytical views: `analytics.vw_production_performance`, `analytics.vw_inventory_health`, `analytics.vw_delivery_performance`, and `analytics.vw_freight_cost_analysis`. Immutable filters/results support trends, supported breakdowns, and previous-period comparisons, with filter validation. KPI calculations aggregate in PostgreSQL; M6 does not use pandas full-table KPI computation or duplicate formulas in UI code. Weighted ratios use ratio-of-sums, and service metrics preserve order-line grain across split shipments. KPI-specific business dates and eligibility are defined in the PRD. M6 is read-only and leaves `ANALYTICS_READY` unchanged; it does not render a dashboard, call AI, or provide full end-to-end orchestration.
 
-M7 introduced an eight-entry Streamlit dashboard with an AI Insights placeholder. M8 made that page functional through an explicit `Generate Insights` action, saved generation history, and M6 evidence references. The M8 migration `a91d6e4c2b8f` added AI persistence; ingestion runs remain `ANALYTICS_READY`.
+M7 introduced an eight-entry Streamlit dashboard with an AI Insights placeholder. M8 made that page functional through an explicit `Generate Insights` action, saved generation history, and M6 evidence references. The M8 migration `a91d6e4c2b8f` added AI persistence. M9 added guarded `AI_PENDING` and `COMPLETED` run transitions and migration `d4f82c9a17b3` for M4 checkpoints; that revision is applied and verified on primary `supply_chain_analytics` after backup and isolated restore verification. The four M6 views remain unchanged.
 
 ## 7. Folder Ingestion Architecture
 
@@ -217,13 +217,17 @@ Shared `queries.py` delegates business KPIs, trends, and breakdowns to M6 `KPISe
 
 ## 15. M8 - AI Insights Architecture [IMPLEMENTED]
 
-`AIInsightService.generate()` is called only after a user clicks `Generate Insights` for the latest `ANALYTICS_READY` run. A read-only repeatable-read transaction uses M6 `KPIService` to capture bounded, cumulative analytical evidence and run-scoped DQ counts. The snapshot is associated with that run, but its aggregate KPIs need not come solely from that run's rows. Evidence IDs are unique; the snapshot is limited to 16 KiB. Page-local filters retain each M6 domain's supported scope.
+`AIInsightService.generate()` supports a manual `Generate Insights` action for the latest eligible analytical run and M9's optional automatic request. A read-only repeatable-read transaction uses M6 `KPIService` to capture bounded, cumulative analytical evidence and run-scoped DQ counts. The snapshot is associated with that run, but its aggregate KPIs need not come solely from that run's rows. Evidence IDs are unique; the snapshot is limited to 16 KiB. Page-local filters retain each M6 domain's supported scope.
 
 The service claims a separate generation record before inference, then closes database transactions while Groq responds. Groq model `openai/gpt-oss-20b` uses prompt `m8b-prompt-v5` and strict schema `m8b-output-v3`. It selects from seven approved observation codes across six categories and cites evidence IDs; it does not write prose, numbers, units, dates, or suggested checks. Python validates the code's category, evidence kind, KPI/domain, non-null values, conditions, and filter/date meaning. Python derives each suggested check and renders the advisory `ValidatedInsight`; M6 values remain authoritative. The six output fields are `executive_summary`, `positive_signals`, `risks`, `possible_drivers`, `recommended_checks`, and `data_quality_caveats`. The executive summary is mandatory; optional arrays may be empty.
 
-`ops.ai_insight_generations` stores the evidence snapshot, validated output, request identity, token usage when available, and safe failure state. Its `PENDING`, `SUCCEEDED`, and `FAILED` lifecycle is separate from ingestion-run status. The request key includes run, filters, evidence, model, prompt, and schema versions; matching successful requests are reused and prior attempts remain historical records. The AI Insights page displays saved findings and their saved M6 evidence, labels different-filter output as historical, and makes no provider call on reload. Provider or output failure does not mutate analytics or advance ingestion runs beyond `ANALYTICS_READY`. Automatic triggering is M9 work.
+`ops.ai_insight_generations` stores the evidence snapshot, validated output, request identity, token usage when available, and safe failure state. Its `PENDING`, `SUCCEEDED`, and `FAILED` lifecycle is separate from ingestion-run status. The request key includes run, filters, evidence, model, prompt, and schema versions; matching successful requests are reused and prior attempts remain historical records. The AI Insights page displays saved findings and their saved M6 evidence, labels different-filter output as historical, and makes no provider call on reload. Provider or output failure does not mutate analytics; M9 may finish a run after a recorded known AI failure while preserving that failure in generation history.
 
-## 16. M9 - End-to-End Processing State Model [PLANNED]
+## 16. M9 - End-to-End Processing and Recovery [IMPLEMENTED]
+
+The bounded `PipelineWorker` receives persisted M3 run IDs and periodically sweeps incomplete folder runs, including at startup. It checks for the M9-A1 schema, acquires one PostgreSQL advisory lock, and stops if lock ownership is lost. M3 checksum identity and M5 transactional merge keep ingestion and loading idempotent. M4 persists DQ evidence and its checkpoint together, so completed M4 evidence is not reinserted on replay.
+
+For a `TRANSFORMING` run, read-only M4 reconstruction checks the registered archive path, size and SHA-256; transformation and settings identity; accepted-data and DQ fingerprints; and persisted counts. Missing legacy checkpoints, altered evidence, unsafe run states, or unresolved AI outcomes require manual recovery. An interrupted `VALIDATING` run is retried only when it has no checkpoint or DQ evidence. M5 loads atomically, M6 verifies KPI readiness, and optional automatic AI reuses M8 `AIInsightService`. `AUTOMATIC_AI_GENERATION` defaults to disabled. Loaded analytics stay valid after AI failure; ambiguous provider requests are never automatically replayed.
 
 ```mermaid
 stateDiagram-v2
@@ -246,7 +250,7 @@ stateDiagram-v2
     AI_PENDING --> COMPLETED: AI failure recorded
 ```
 
-`RECEIVED`, `VALIDATING`, `TRANSFORMING`, `LOADING`, `ANALYTICS_READY`, `DUPLICATE`, `REJECTED`, and `FAILED` are implemented today. `AI_PENDING`, `COMPLETED`, and full end-to-end orchestration remain planned and must be durable, timestamped, restart-safe, and monotonic for a normal attempt.
+All shown states are implemented. `ANALYTICS_READY` is the successful load checkpoint; `COMPLETED` means pipeline processing ended and does not prove AI success. AI generations retain their own `PENDING` / `SUCCEEDED` / `FAILED` history. Dashboard operational reads and manual AI selection recognize `ANALYTICS_READY`, `AI_PENDING`, and `COMPLETED`. M6 remains the sole KPI authority.
 
 ## 17. Cross-Cutting Concerns
 
@@ -254,8 +258,8 @@ stateDiagram-v2
 - **Logging:** Structured stage, severity, run ID, and safe error context.
 - **Traceability:** Files, runs, DQ evidence, loaded records, KPIs, and AI output connect to an ingestion run where applicable.
 - **Errors and retry:** Deterministic failures are recorded once; only transient technical failures receive bounded retry.
-- **Idempotency:** Event identity prevents duplicate handling; SHA-256 prevents duplicate canonical content; later loads require production idempotency.
-- **Recovery:** Startup scan, unresolved-run recovery, immutable archive, and database transactions preserve restart safety.
+- **Idempotency:** Event identity and SHA-256 prevent duplicate canonical intake; M4 avoids duplicate DQ persistence and M5 repeated loads add no rows.
+- **Recovery:** Startup scans, persisted-run sweeps, checkpoint verification, immutable archives, advisory locking, and database transactions support restart safety; ambiguous outcomes require manual review.
 - **Security:** Secrets remain outside source control; paths are constrained; logs and AI payloads minimize sensitive content.
 - **Performance:** The primary workload is about 100,000 rows on an approximately 8 GB RAM development machine. Processing favors bounded memory, vectorization, bulk loading, and evidence-based chunking.
 - **Observability:** Major stages should expose timing or duration telemetry where practical; the owning milestone defines persistence.
@@ -280,7 +284,7 @@ data/
 migrations/              Alembic environment and revisions
 scripts/                 protected dataset generator and utilities
 src/supply_chain_analytics/
-  ai/                    planned AI boundary
+  ai/                    implemented M8 insight service and history
   config/                implemented typed settings
   dashboard/             implemented M7 Streamlit pages, queries, state, and components
   database/              implemented connection and schema metadata
@@ -288,13 +292,14 @@ src/supply_chain_analytics/
   ingestion/             implemented M3 folder ingestion
   loading/               implemented M5 relational mapping and PostgreSQL loading
   kpi/                   implemented M6 KPI service and query contracts
+  orchestration/         implemented M9 bounded worker and recovery
   utils/                 implemented shared logging
 tests/                   unit and PostgreSQL integration tests
 ```
 
 ## 20. Component Boundaries and Non-Responsibilities
 
-- **Folder watcher:** Enqueues candidate paths; it must not perform business validation or database loading.
+- **Folder watcher:** Enqueues candidate paths and passes persisted run IDs to M9; it must not perform business validation or database loading.
 - **IngestionService:** Owns file-level intake; it must not parse business rows or calculate KPIs.
 - **IngestionRepository:** Persists receipt metadata; it must not write analytics business records.
 - **ETL/DQ:** Produces accepted and quarantined results; it must not render UI, call AI, or silently invent data.

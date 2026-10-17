@@ -187,9 +187,9 @@ The primary workload is approximately 100,000 rows, with an approximately 8 GB R
 - AI cannot clean, delete, rewrite, or otherwise modify authoritative records.
 - AI cannot replace deterministic KPI calculation.
 - AI failure is nonblocking for ETL, PostgreSQL, KPI, and dashboard availability.
-- M8 generation requires an explicit dashboard action; automatic downstream triggering belongs to M9.
+- Manual M8 generation requires an explicit dashboard action. M9 may trigger the same service automatically only when `AUTOMATIC_AI_GENERATION` is enabled; it defaults to disabled.
 - Groq selects only approved observation and uncertainty codes with evidence IDs. Python validates code/evidence compatibility, derives suggested checks, and renders advisory wording; M6 remains authoritative for KPI values and units.
-- AI generation uses separate `PENDING`, `SUCCEEDED`, and `FAILED` records. It does not move ingestion runs beyond `ANALYTICS_READY`; `AI_PENDING` and `COMPLETED` ingestion states remain planned M9 behavior.
+- AI generation uses separate `PENDING`, `SUCCEEDED`, and `FAILED` records. M9 owns guarded ingestion-run transitions from `ANALYTICS_READY` through optional `AI_PENDING` to `COMPLETED`. `COMPLETED` does not imply AI success; recorded known failures remain visible and ambiguous provider outcomes require manual review without automatic replay. AI failure does not invalidate loaded analytics.
 
 ## 17. Git Safety
 

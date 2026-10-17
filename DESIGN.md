@@ -152,12 +152,12 @@ Every badge uses text plus semantic color; icons are optional reinforcement.
 | `LOADING` | Info; in progress |
 | `ANALYTICS_READY` | Success; deterministic analytics available |
 | `AI_PENDING` | Warning or info; analytics valid, optional AI incomplete |
-| `COMPLETED` | Success; required processing complete |
+| `COMPLETED` | Processing ended; analytics valid, but AI may have failed or been skipped |
 | `DUPLICATE` | Neutral/subtle; content already registered |
 | `REJECTED` | Error; deterministic input or DQ rejection |
 | `FAILED` | Error; technical failure requiring recovery or investigation |
 
-`RECEIVED`, `VALIDATING`, `TRANSFORMING`, `LOADING`, `ANALYTICS_READY`, `DUPLICATE`, `REJECTED`, and `FAILED` are currently implemented. `AI_PENDING` and `COMPLETED` remain planned.
+All listed states are implemented. The dashboard recognizes `ANALYTICS_READY`, `AI_PENDING`, and `COMPLETED` as analytics-ready states; generation outcome is shown separately from the run badge.
 
 ## 15. Data Quality Indicators
 
@@ -187,7 +187,7 @@ Never imply that AI output is authoritative data or that it changed a KPI, DQ de
 - **No data yet:** Explain that no successful analytical load exists and direct the user to run status or folder intake guidance.
 - **No matching filters:** State that the current filters return no records and offer a reset action.
 - **No DQ issues:** Confirm the selected scope has no recorded issues; do not imply that validation was skipped.
-- **No AI insight yet:** Preserve deterministic analytics, distinguish no eligible `ANALYTICS_READY` run from no saved insight, and offer the manual generation action only when a run is eligible.
+- **No AI insight yet:** Preserve deterministic analytics, distinguish no eligible analytics-ready run (`ANALYTICS_READY`, `AI_PENDING`, or `COMPLETED`) from no saved insight, and offer the manual generation action only when a run is eligible.
 
 Every empty state should state what is known and provide one safe next action.
 

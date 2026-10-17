@@ -23,10 +23,10 @@ Current source code, current migrations, and the canonical project specification
 | M6 — KPI Engine | COMPLETE |
 | M7 — Streamlit Dashboard | COMPLETE |
 | M8 — AI Insights | COMPLETE |
-| M9 — End-to-End Automation | NOT STARTED / NEXT |
-| M10 — Hardening & Interview Demo | FUTURE / NOT STARTED |
+| M9 — End-to-End Automation | COMPLETE |
+| M10 — Hardening & Interview Demo | NEXT / NOT STARTED |
 
-**Current next milestone:** M9 — End-to-End Automation.
+**Current next milestone:** M10 — Hardening & Interview Demo; not started.
 
 ## M1 — Project Foundation
 
@@ -398,7 +398,7 @@ Provide a read-only Streamlit presentation layer consuming the verified M6 `KPIS
 - M8-A captures bounded M6 evidence and persists a separate AI generation lifecycle without altering `ANALYTICS_READY` ingestion runs or analytics business data. KPI evidence is a cumulative snapshot at capture, associated with the latest eligible run rather than limited to that run's rows.
 - M8-B uses Groq `openai/gpt-oss-20b`, prompt `m8b-prompt-v5`, and strict output schema `m8b-output-v3`. Groq selects seven approved observation codes across six category fields and cites evidence IDs. Python validates the code/evidence relationship, derives suggested checks, and renders advisory wording; authoritative KPI values, units, and dates remain M6 evidence.
 - M8-C provides an explicit `Generate Insights` action, saved finding and evidence display, historical labeling, and safe generation messages in the Streamlit AI Insights page. Matching saved successes are reused; prior attempts remain history. Optional finding categories may be empty. The output field is `possible_drivers`, not the earlier `drivers` concept.
-- Automatic AI triggering and ingestion-run `AI_PENDING`/`COMPLETED` transitions remain M9 work.
+- At M8 closeout, automatic AI triggering and ingestion-run `AI_PENDING`/`COMPLETED` transitions remained M9 work.
 
 ### Final Acceptance and Cleanup
 
@@ -406,15 +406,28 @@ Provide a read-only Streamlit presentation layer consuming the verified M6 `KPIS
 - After deleting only 33 acceptance test-owned rows, all 17 application tables matched their original empty baseline. Four M6 views and Alembic revision `a91d6e4c2b8f` were unchanged.
 - Final normal regression: **407 passed, 5 intentional skips, 0 failures**. Focused AI PostgreSQL integration: **13 passed**. Alembic check, PostgreSQL smoke, and pip check passed. The opt-in 100K tests were not rerun during final verification.
 
+## M9 — End-to-End Automation — COMPLETE
+
+### Implementation and Recovery
+
+- **Implementation baseline:** `85825502db863da492002e0c168100a0dc6ff232`; M9-A1, M9-A2, and M9-B committed; M9-C verification passed.
+- The watcher hands persisted M3 run IDs to a bounded M9 worker. Startup sweeps incomplete runs; one PostgreSQL advisory lock protects worker ownership and lock loss stops work.
+- M4 atomically persists DQ evidence, stage completion, and `ops.etl_checkpoints`. Read-only reconstruction verifies archive identity/integrity, transformation and settings identity, accepted-data and DQ fingerprints, and counts. Missing legacy checkpoints and mismatches require manual recovery; DQ records are not duplicated.
+- M5 retains transactional, idempotent loading. M6 verifies KPI readiness and remains the KPI authority; the existing dashboard reads the resulting analytics.
+- `AUTOMATIC_AI_GENERATION` defaults to disabled. When enabled, the worker reuses M8 `AIInsightService`; manual generation remains available. Loaded runs progress from `ANALYTICS_READY` to `COMPLETED` directly when AI is skipped, or through `AI_PENDING` when enabled. `COMPLETED` records the end of processing and does not guarantee AI success. AI generations retain separate `PENDING` / `SUCCEEDED` / `FAILED` history. Known failures remain visible; ambiguous provider outcomes require review and are not automatically replayed. AI failure does not invalidate loaded analytics.
+
+### Migration and Verification
+
+- Migration `d4f82c9a17b3` added the M4 checkpoint table. It was applied and verified on primary `supply_chain_analytics` after a complete custom-format backup and successful isolated restore test; the verified backup was retained. Four M6 views remained unchanged.
+- M9-C isolated regression: **460 passed, 5 opt-in skips**. Focused verification separately passed **97 tests**. Two older M8 integration modules were excluded from the current-schema regression and passed **13 tests separately** at their pinned `a91d6e4c2b8f` revision.
+- Primary acceptance: one CSV detected by the native watcher; **3 source, 3 accepted, 0 quarantined**, **36 analytics rows** loaded, all **6 KPI queries** succeeded, and final run status `COMPLETED`. Worker restart created no duplicate records. Automatic AI was disabled, **zero Groq calls** occurred, and dashboard read-only checks passed. Live automatic Groq generation was not tested.
+- Cleanup removed exactly **41 test-owned database rows** and the verified test archive. All **18 application tables** returned to the original zero-row baseline; four M6 views and primary revision `d4f82c9a17b3` remained unchanged. PostgreSQL smoke passed.
+
 ## Remaining Roadmap
 
-### M9 — End-to-End Automation — NOT STARTED / NEXT
+### M10 — Hardening & Interview Demo — NEXT / NOT STARTED
 
-Connect ingestion, ETL, loading, analytics readiness, AI execution, state transitions, retries, and recovery into the complete automated pipeline.
-
-### M10 — Hardening & Interview Demo — FUTURE / NOT STARTED
-
-Validate 100,000-row performance, failure recovery, security, documentation, resetability, and the final interview demonstration workflow.
+Validate 100,000-row performance, failure recovery, security, documentation, resetability, and the final interview demonstration workflow. M10 implementation requires separate approval.
 
 ## Decision Log
 
