@@ -225,11 +225,33 @@ def test_m4_to_m6_100k_kpis_independent_oracle_performance_state_and_cleanup() -
 
 def _cleanup(engine, run_id, file_id) -> None:
     with engine.begin() as connection:
+        run = connection.execute(select(
+            tables.ingestion_runs.c.file_id,
+            tables.ingestion_runs.c.source_type,
+            tables.ingestion_runs.c.source_identifier,
+        ).where(tables.ingestion_runs.c.ingestion_run_id == run_id)).mappings().one_or_none()
+        file = connection.execute(select(
+            tables.ingestion_files.c.source_type,
+            tables.ingestion_files.c.original_filename,
+            tables.ingestion_files.c.checksum_sha256,
+        ).where(tables.ingestion_files.c.file_id == file_id)).mappings().one_or_none()
+        if run is None and file is None:
+            return
+        if (run is None or file is None or run["file_id"] != file_id
+                or run["source_type"] != "test"
+                or run["source_identifier"] != f"m6-100k:{run_id}"
+                or file["source_type"] != "test"
+                or file["original_filename"] != SAMPLE.name
+                or file["checksum_sha256"] != hashlib.sha256(run_id.bytes).hexdigest()
+                or connection.scalar(select(func.count()).select_from(tables.ingestion_runs)
+                                     .where(tables.ingestion_runs.c.file_id == file_id)) != 1):
+            raise AssertionError("M6 cleanup ownership is uncertain")
         for table in (tables.shipments, tables.inventory_fulfillment, tables.production_records, tables.order_lines, tables.orders):
             connection.execute(delete(table).where(table.c.ingestion_run_id == run_id))
         for table in (tables.customers, tables.products, tables.suppliers, tables.plants, tables.warehouses, tables.carriers, tables.vehicles):
             connection.execute(delete(table).where(table.c.first_seen_run_id == run_id))
         connection.execute(delete(tables.data_quality_events).where(tables.data_quality_events.c.ingestion_run_id == run_id))
         connection.execute(delete(tables.quarantined_records).where(tables.quarantined_records.c.ingestion_run_id == run_id))
+        connection.execute(delete(tables.etl_checkpoints).where(tables.etl_checkpoints.c.ingestion_run_id == run_id))
         connection.execute(delete(tables.ingestion_runs).where(tables.ingestion_runs.c.ingestion_run_id == run_id))
         connection.execute(delete(tables.ingestion_files).where(tables.ingestion_files.c.file_id == file_id))

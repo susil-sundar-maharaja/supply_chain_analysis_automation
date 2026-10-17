@@ -8,6 +8,7 @@ from typing import Iterator
 from uuid import uuid4
 
 import pytest
+import pandas as pd
 from sqlalchemy import Engine, delete, func, insert, select, text
 
 from supply_chain_analytics.config.settings import Settings
@@ -171,6 +172,27 @@ def _orphan_counts(connection) -> dict[str, int]:
 
 def _cleanup(engine: Engine, run_id, file_id) -> None:
     with engine.begin() as connection:
+        run = connection.execute(select(
+            tables.ingestion_runs.c.file_id,
+            tables.ingestion_runs.c.source_type,
+            tables.ingestion_runs.c.source_identifier,
+        ).where(tables.ingestion_runs.c.ingestion_run_id == run_id)).mappings().one_or_none()
+        file = connection.execute(select(
+            tables.ingestion_files.c.source_type,
+            tables.ingestion_files.c.original_filename,
+            tables.ingestion_files.c.checksum_sha256,
+        ).where(tables.ingestion_files.c.file_id == file_id)).mappings().one_or_none()
+        if run is None and file is None:
+            return
+        if (run is None or file is None or run["file_id"] != file_id
+                or run["source_type"] != "test"
+                or run["source_identifier"] != f"m5-100k:{run_id}"
+                or file["source_type"] != "test"
+                or file["original_filename"] != SAMPLE.name
+                or file["checksum_sha256"] != hashlib.sha256(run_id.bytes).hexdigest()
+                or connection.scalar(select(func.count()).select_from(tables.ingestion_runs)
+                                     .where(tables.ingestion_runs.c.file_id == file_id)) != 1):
+            raise AssertionError("M5 cleanup ownership is uncertain")
         for table in (
             tables.shipments,
             tables.inventory_fulfillment,
@@ -191,5 +213,99 @@ def _cleanup(engine: Engine, run_id, file_id) -> None:
             connection.execute(delete(table).where(table.c.first_seen_run_id == run_id))
         connection.execute(delete(tables.data_quality_events).where(tables.data_quality_events.c.ingestion_run_id == run_id))
         connection.execute(delete(tables.quarantined_records).where(tables.quarantined_records.c.ingestion_run_id == run_id))
+        connection.execute(delete(tables.etl_checkpoints).where(tables.etl_checkpoints.c.ingestion_run_id == run_id))
         connection.execute(delete(tables.ingestion_runs).where(tables.ingestion_runs.c.ingestion_run_id == run_id))
         connection.execute(delete(tables.ingestion_files).where(tables.ingestion_files.c.file_id == file_id))
+
+
+@pytest.mark.skipif(
+    os.getenv("RUN_M10_A1_CLEANUP") != "1",
+    reason="explicit small-fixture cleanup verification in m10_a1_isolated",
+)
+@pytest.mark.parametrize("stage", ("m5", "m6", "m7"))
+def test_small_fixture_cleanup_preserves_unrelated_rows(stage: str, tmp_path: Path) -> None:
+    """Exercise all three performance-test cleanup paths on the M9 schema."""
+    from tests.etl.conftest import make_raw_rows
+    from tests.integration import test_m6_sample_kpis, test_m7_100k
+
+    cleanups = {
+        "m5": _cleanup,
+        "m6": test_m6_sample_kpis._cleanup,
+        "m7": test_m7_100k._cleanup,
+    }
+    engine = create_database_engine()
+    require_integration_database(engine)
+    run_id, file_id = uuid4(), uuid4()
+    control_run_id, control_file_id = uuid4(), uuid4()
+    try:
+        with engine.connect() as connection:
+            if connection.scalar(text("SELECT current_database()")) != "m10_a1_isolated":
+                pytest.fail("M10-A1 cleanup test requires m10_a1_isolated", pytrace=False)
+
+        raw = make_raw_rows(1)
+        duplicated = pd.concat((raw, raw), ignore_index=True)
+        archive = tmp_path / SAMPLE.name
+        duplicated.to_csv(archive, index=False)
+
+        with engine.begin() as connection:
+            connection.execute(insert(tables.ingestion_files).values(
+                file_id=control_file_id,
+                checksum_sha256=hashlib.sha256(control_run_id.bytes).hexdigest(),
+                original_filename="unrelated.csv", archived_path="unrelated.csv",
+                file_size_bytes=1, source_type="m10-control",
+            ))
+            connection.execute(insert(tables.ingestion_runs).values(
+                ingestion_run_id=control_run_id, file_id=control_file_id,
+                source_type="m10-control", source_identifier=f"control:{control_run_id}",
+                original_filename="unrelated.csv", status="RECEIVED",
+            ))
+
+        def counts(connection) -> dict[str, int]:
+            return {
+                table.fullname: int(connection.scalar(select(func.count()).select_from(table)) or 0)
+                for table in tables.metadata.tables.values()
+            }
+
+        with engine.connect() as connection:
+            baseline = counts(connection)
+        with engine.begin() as connection:
+            connection.execute(insert(tables.ingestion_files).values(
+                file_id=file_id,
+                checksum_sha256=hashlib.sha256(run_id.bytes).hexdigest(),
+                original_filename=SAMPLE.name, archived_path=SAMPLE.name,
+                file_size_bytes=archive.stat().st_size, source_type="test",
+            ))
+            connection.execute(insert(tables.ingestion_runs).values(
+                ingestion_run_id=run_id, file_id=file_id, source_type="test",
+                source_identifier=f"{stage}-100k:{run_id}",
+                original_filename=SAMPLE.name, status="RECEIVED",
+            ))
+
+        settings = Settings(_env_file=None, archive_folder=tmp_path)
+        result = ETLPipeline(settings, ETLRepository(engine)).run(run_id)
+        assert result.reconciliation.accepted_rows == 1
+        assert result.reconciliation.removed_duplicate_rows == 1
+        assert DataLoader(engine).load(result).reconciliation_passed
+        with engine.connect() as connection:
+            assert connection.scalar(select(func.count()).select_from(tables.etl_checkpoints)
+                                     .where(tables.etl_checkpoints.c.ingestion_run_id == run_id)) == 1
+            assert connection.scalar(select(func.count()).select_from(tables.data_quality_events)
+                                     .where(tables.data_quality_events.c.ingestion_run_id == run_id)) > 0
+            assert connection.scalar(select(func.count()).select_from(tables.order_lines)
+                                     .where(tables.order_lines.c.ingestion_run_id == run_id)) == 1
+
+        with pytest.raises(AssertionError, match="ownership is uncertain"):
+            cleanups[stage](engine, control_run_id, control_file_id)
+        cleanups[stage](engine, run_id, file_id)
+        cleanups[stage](engine, run_id, file_id)
+        with engine.connect() as connection:
+            assert counts(connection) == baseline
+            assert connection.scalar(select(tables.ingestion_runs.c.ingestion_run_id)
+                                     .where(tables.ingestion_runs.c.ingestion_run_id == control_run_id)) == control_run_id
+        with engine.begin() as connection:
+            connection.execute(delete(tables.ingestion_runs).where(tables.ingestion_runs.c.ingestion_run_id == control_run_id))
+            connection.execute(delete(tables.ingestion_files).where(tables.ingestion_files.c.file_id == control_file_id))
+        with engine.connect() as connection:
+            assert all(value == 0 for value in counts(connection).values())
+    finally:
+        engine.dispose()
