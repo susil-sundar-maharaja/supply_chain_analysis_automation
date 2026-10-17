@@ -10,11 +10,12 @@ This project automates B2B manufacturing supply-chain analysis from a folder-del
 - Root: `E:\python\supply_chain_analysis_automation`
 - Canonical PRD: `B2B_Manufacturing_Supply_Chain_Automation_PRD.md`
 - Roadmap: 10 milestones
-- Current status: M1-M9 complete; M10 hardening and interview demo is next and not started
-- Latest implementation baseline: M9 commit `85825502db863da492002e0c168100a0dc6ff232`; primary Alembic revision `d4f82c9a17b3`
+- Current status: M1-M9 complete; M10 local technical and documentation verification complete. Whole-project operational acceptance remains open until an operator exercises and reviews the written setup/reset guide. Google Meet rehearsal is deferred and untested.
+- Pre-M10-C3 Git baseline: `1c7075e03bbac526a0f83d75f827d2f57287503d`; primary Alembic revision `d4f82c9a17b3`
+- M9 implementation baseline: `85825502db863da492002e0c168100a0dc6ff232`
 - Supporting security baseline: `318d9d424888097efdd212130f4f544182260a81` (credential-output hardening; separate from M6 KPI logic)
 
-M6 owns deterministic KPI formulas, analytical views, filter contracts, trend/breakdown queries, and period comparisons. M7 owns dashboard presentation, navigation, charts, filters, and read-only operational displays; it consumes M6 contracts without duplicating KPI formulas. M8 owns advisory insights from bounded M6 evidence and a separate PostgreSQL generation history; manual generation remains available. M9 connects folder ingestion, durable M4 recovery, transactional M5 loading, KPI readiness, and optional automatic M8 generation. `AUTOMATIC_AI_GENERATION` defaults to disabled. Completing M9 does not authorize starting M10; follow the milestone approval workflow below.
+M6 owns deterministic KPI formulas, analytical views, filter contracts, trend/breakdown queries, and period comparisons. M7 owns dashboard presentation, navigation, charts, filters, and read-only operational displays; it consumes M6 contracts without duplicating KPI formulas. M8 owns advisory insights from bounded M6 evidence and a separate PostgreSQL generation history; manual generation remains available. M9 connects folder ingestion, durable M4 recovery, transactional M5 loading, KPI readiness, and optional automatic M8 generation. `AUTOMATIC_AI_GENERATION` defaults to disabled. M10 documentation does not authorize a commit or new feature work; follow the milestone approval workflow below.
 
 ## Required Reading Before Coding
 

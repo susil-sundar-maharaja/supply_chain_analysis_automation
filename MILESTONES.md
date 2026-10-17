@@ -24,9 +24,9 @@ Current source code, current migrations, and the canonical project specification
 | M7 — Streamlit Dashboard | COMPLETE |
 | M8 — AI Insights | COMPLETE |
 | M9 — End-to-End Automation | COMPLETE |
-| M10 — Hardening & Interview Demo | NEXT / NOT STARTED |
+| M10 — Hardening & Interview Demo | Local technical and documentation verification complete; operational acceptance open; Meet rehearsal deferred |
 
-**Current next milestone:** M10 — Hardening & Interview Demo; not started.
+**Current work:** M10-C3 documentation closeout. Whole-project operational acceptance remains open until an operator exercises and reviews the written setup/reset guide.
 
 ## M1 — Project Foundation
 
@@ -423,11 +423,19 @@ Provide a read-only Streamlit presentation layer consuming the verified M6 `KPIS
 - Primary acceptance: one CSV detected by the native watcher; **3 source, 3 accepted, 0 quarantined**, **36 analytics rows** loaded, all **6 KPI queries** succeeded, and final run status `COMPLETED`. Worker restart created no duplicate records. Automatic AI was disabled, **zero Groq calls** occurred, and dashboard read-only checks passed. Live automatic Groq generation was not tested.
 - Cleanup removed exactly **41 test-owned database rows** and the verified test archive. All **18 application tables** returned to the original zero-row baseline; four M6 views and primary revision `d4f82c9a17b3` remained unchanged. PostgreSQL smoke passed.
 
-## Remaining Roadmap
+## M10 — Hardening & Interview Demo — LOCAL TECHNICAL VERIFICATION COMPLETE
 
-### M10 — Hardening & Interview Demo — NEXT / NOT STARTED
+### Scope and evidence
 
-Validate 100,000-row performance, failure recovery, security, documentation, resetability, and the final interview demonstration workflow. M10 implementation requires separate approval.
+- M10-A1, M10-B, and M10-C1 changes are committed at the pre-documentation `main` baseline `1c7075e03bbac526a0f83d75f827d2f57287503d`. M10-C3 documentation verification passed; it does not establish whole-project operational acceptance.
+- M10-A2 measured one end-to-end 100,000-row run on the local 8 GB Windows laptop against isolated PostgreSQL: **98,000 accepted**, **2,000 exact duplicates removed**, and **443,644 relational rows loaded** in **46.50 seconds**. Peak Python private memory was **1.350 GiB** and minimum available system RAM was **1.619 GiB**. All three provisional targets passed; no production optimization was required. The four individual opt-in 100K tests were not all rerun at final head.
+- M10-B restricted Windows ACLs for `.env`, archive, and rejected-data locations. The rejected-file handling fix preserves restricted destination inheritance. The ACL backup is local and ignored by Git. Existing environment-based secrets, parameterized queries, deterministic DQ, transaction boundaries, and verified M9 backup/restore remain in force.
+- M10-C2 used the actual watcher and M9 worker with the supported polling observer in an isolated demo cluster. July 2026: **4,000 source**, **3,998 accepted**, **2 duplicates removed**, **0 quarantined**, `COMPLETED` in **23.14 seconds**. August: **4,001 source**, **3,999 accepted**, **2 duplicates removed**, **0 quarantined**, `COMPLETED` in **23.86 seconds**. July records remained after August; all twenty M6 KPI results matched July, August, and combined ranges. August's equal-length previous period was July 1-31. All eight dashboard pages rendered; date-scope renders took about **1.45-1.55 seconds**. These are local observations, not service-level targets.
+- M10-C2 cleanup used a test-ownership manifest, foreign-key-safe transaction, archive checksum verification, and baseline count comparison. All 18 isolated application tables returned to zero and the disposable cluster was removed. The two demo CSVs and evidence are local ignored `.tmp/m10_c2/` artifacts; they are not part of a Git clone.
+
+### Remaining acceptance
+
+Google Meet screen sharing on the target 8 GB laptop was **deferred by the project owner and not tested**. M10-C2 observed about **1.59 GiB** available RAM with browser, dashboard, and PostgreSQL open, before Meet. A later setup attempt was stopped before services because available RAM was below the 1.5 GiB preflight threshold. This does not negate the prior local two-month verification; it leaves live screen-sharing performance unknown. The PRD definition-of-done criterion for a local reset and interview demonstration **from the final documented commands** has not been separately exercised and reviewed. Documentation verification passed; that reproducibility check remains open before whole-project acceptance.
 
 ## Decision Log
 

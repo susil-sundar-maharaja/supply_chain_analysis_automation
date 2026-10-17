@@ -7,7 +7,8 @@ This document describes how technical components connect, where data is owned, a
 ## 2. Architecture Status Legend
 
 - **IMPLEMENTED:** Present in the verified M1-M9 baseline.
-- **NEXT:** M10 hardening/demo, not started.
+- **VERIFIED:** M10 local hardening, performance, monthly demo, and documentation; operational acceptance remains open.
+- **DEFERRED:** Google Meet screen-sharing rehearsal; not tested.
 
 ## 3. System Context
 
@@ -33,7 +34,7 @@ flowchart LR
 
 ## 4. End-to-End Architecture
 
-Implemented components extend from immutable archive and run registration through durable ETL/DQ checkpoints, normalized PostgreSQL loading, the read-only M6 KPI layer, the M7 dashboard, and manual or optional automatic M8 AI Insights. M9 connects those stages; M10 hardening/demo is next.
+Implemented components extend from immutable archive and run registration through durable ETL/DQ checkpoints, normalized PostgreSQL loading, the read-only M6 KPI layer, the M7 dashboard, and manual or optional automatic M8 AI Insights. M9 connects those stages; M10 has locally verified hardening, performance, and a two-month demo without changing these component boundaries.
 
 ```mermaid
 flowchart LR
@@ -251,6 +252,16 @@ stateDiagram-v2
 ```
 
 All shown states are implemented. `ANALYTICS_READY` is the successful load checkpoint; `COMPLETED` means pipeline processing ended and does not prove AI success. AI generations retain their own `PENDING` / `SUCCEEDED` / `FAILED` history. Dashboard operational reads and manual AI selection recognize `ANALYTICS_READY`, `AI_PENDING`, and `COMPLETED`. M6 remains the sole KPI authority.
+
+### M10 local verification and operational boundary
+
+The local implementation uses PostgreSQL 18. M10-A2 processed 100,000 source rows against an isolated PostgreSQL instance: 98,000 accepted, 2,000 exact duplicates removed, and 443,644 relational rows loaded in 46.50 seconds. Peak Python private memory was 1.350 GiB; minimum available system RAM was 1.619 GiB. No production optimization was required. The four individual opt-in 100K tests were not all rerun at the final head.
+
+M10-C2 exercised the same folder watcher, worker, M4 checkpoint, M5 load, M6 queries, and eight-page Streamlit dashboard with separate July and August 2026 CSVs. The supported polling observer processed both; an immediate post-start drop with the native observer did not register in that test and was not isolated as a production defect. Successful August ingestion retained July data. Date-range filters selected July, August, or both; KPI-specific business dates still govern each metric, including inventory's `order_date_proxy`. KPI cards use equal-length previous-period comparisons where supported: August 1-31 compared with July 1-31. The dashboard has no dedicated calendar-month selector, Last 30/60 Days presets, or universal month-over-month control. Deleting a source CSV does not remove already loaded PostgreSQL rows.
+
+M10 hardening includes restricted local Windows ACLs for `.env`, accepted archives, and rejected inputs; rejected-file moves preserve restricted destination inheritance. The ACL backup is local and ignored by Git. Environment-based secrets, parameterized SQLAlchemy queries, path containment, deterministic DQ, checkpoint identity and archive verification, transactional loading, duplicate protection, startup recovery, and separate AI generation history remain the security and reliability boundaries. The M9 database backup was verified through an isolated restore and retained; no backup contents or credentials belong in documentation. Ambiguous Groq requests require manual review rather than automatic replay.
+
+The Google Meet rehearsal on the 8 GB laptop was deferred and has not been tested. With a browser, dashboard, and isolated PostgreSQL open, M10-C2 observed about 1.59 GiB available RAM before Meet. Screen-sharing responsiveness is therefore an unverified operational risk, not an accepted performance result.
 
 ## 17. Cross-Cutting Concerns
 

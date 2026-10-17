@@ -11,8 +11,9 @@
 | Canonical format | Markdown |
 | Status | Active implementation source of truth |
 | Architecture version | Folder-only ingestion architecture |
-| Current delivery status | M1-M9 complete; M10 next / not started |
-| Latest implementation baseline | `85825502db863da492002e0c168100a0dc6ff232` |
+| Current delivery status | M1-M9 complete; M10 local technical and documentation verification complete; operational acceptance open; Google Meet rehearsal deferred and untested |
+| Pre-M10-C3 Git baseline | `1c7075e03bbac526a0f83d75f827d2f57287503d` |
+| M9 implementation baseline | `85825502db863da492002e0c168100a0dc6ff232` |
 | Current primary Alembic revision | `d4f82c9a17b3` |
 
 This document is the single canonical product and implementation specification. Earlier PRDs that included email or Gmail ingestion are superseded and are not part of the active repository documentation set.
@@ -563,9 +564,15 @@ Migration `d4f82c9a17b3` added `ops.etl_checkpoints` and was applied and verifie
 
 ### M10 - Hardening and Interview Demo
 
-**Status: NEXT / NOT STARTED**
+**Status: LOCAL TECHNICAL AND DOCUMENTATION VERIFICATION COMPLETE; OPERATIONAL ACCEPTANCE OPEN**
 
 Scope: 100,000-row performance test, failure simulations, security audit, final documentation, architecture diagrams, clean demo reset, scripted interview walkthrough, and acceptance testing.
+
+M10-A2 processed the 100,000-row sample in an isolated PostgreSQL environment on the local 8 GB Windows laptop: 98,000 accepted, 2,000 exact duplicates removed, and 443,644 relational rows loaded. Total processing took 46.50 seconds; peak Python private memory was 1.350 GiB and minimum available system RAM was 1.619 GiB. All three provisional benchmark targets passed without production optimization. The four individual opt-in 100K tests were not all rerun at the final project head; this end-to-end measurement is not a service-level guarantee.
+
+M10-C2 verified the existing watcher and bounded worker with July and August 2026 synthetic CSVs in an isolated PostgreSQL instance. The July run accepted 3,998 of 4,000 source rows and the August run accepted 3,999 of 4,001; each removed two exact duplicates and reached `COMPLETED`. July remained available after August ingestion. All twenty M6 KPI results matched the tested July, August, and combined date ranges, and August's equal-length preceding comparison used July 1-31. The dashboard's eight pages rendered, and the demo database returned to its empty baseline after ownership-checked cleanup. These measurements describe the local test, not guaranteed operating targets.
+
+The Google Meet screen-sharing rehearsal was deferred by the project owner and has not been tested. It is optional operational verification, not evidence of screen-sharing performance. The definition-of-done criterion for resetting and demonstrating locally **from documented commands** still needs a separate operator execution and review of this final written guide; the M10-C2 local run used ignored helper scripts and was reset afterward. Documentation verification passed, but that reproducibility check remains open before the whole project can be declared accepted.
 
 ## 23. Definition of Done
 
