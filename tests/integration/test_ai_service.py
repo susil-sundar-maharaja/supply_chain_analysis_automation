@@ -53,7 +53,8 @@ def own_run(monkeypatch):
     run_id = uuid4()
     with engine.connect() as connection:
         assert connection.execute(text("select current_database()")).scalar_one() == "supply_chain_analytics"
-        assert connection.execute(text("select version_num from alembic_version")).scalar_one() == "a91d6e4c2b8f"
+        assert connection.execute(text("select inet_server_port()")).scalar_one() != 5432
+        assert connection.execute(text("select version_num from alembic_version")).scalar_one() == "d4f82c9a17b3"
     with engine.begin() as connection:
         connection.execute(tables.ingestion_runs.insert().values(
             ingestion_run_id=run_id, source_type="M8_TEST",

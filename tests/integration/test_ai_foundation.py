@@ -27,7 +27,9 @@ def own_run():
     with engine.connect() as connection:
         if connection.execute(text("select current_database()" )).scalar_one() != "supply_chain_analytics":
             pytest.fail("M8-A integration target is not the application database", pytrace=False)
-        if connection.execute(text("select version_num from alembic_version")).scalar_one() != "a91d6e4c2b8f":
+        if connection.execute(text("select inet_server_port()")).scalar_one() == 5432:
+            pytest.fail("M8-A integration must not use the primary PostgreSQL port", pytrace=False)
+        if connection.execute(text("select version_num from alembic_version")).scalar_one() != "d4f82c9a17b3":
             pytest.fail("M8-A integration requires the verified migration head", pytrace=False)
     with engine.begin() as connection:
         connection.execute(tables.ingestion_runs.insert().values(

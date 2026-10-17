@@ -227,8 +227,13 @@ def test_streaming_sha256_is_correct(ingestion: Any) -> None:
 
 def test_same_name_and_content_later_is_duplicate(ingestion: Any) -> None:
     service, repository, settings = ingestion
-    first = service.process(write_input(settings, "orders.csv"))
-    second = service.process(write_input(settings, "orders.csv"))
+    first_source = write_input(settings, "orders.csv")
+    first_mtime_ns = first_source.stat().st_mtime_ns
+    first = service.process(first_source)
+    second_source = write_input(settings, "orders.csv")
+    later_mtime_ns = first_mtime_ns + 1_000_000_000
+    os.utime(second_source, ns=(later_mtime_ns, later_mtime_ns))
+    second = service.process(second_source)
     assert first.status == "RECEIVED"
     assert second.status == "DUPLICATE"
     assert not second.ready_for_future_etl
