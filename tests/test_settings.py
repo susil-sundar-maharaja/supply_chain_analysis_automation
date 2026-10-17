@@ -32,6 +32,7 @@ SETTING_NAMES = (
     "FILE_STABILITY_TIMEOUT_SECONDS",
     "FOLDER_WATCHER_USE_POLLING",
     "FOLDER_WATCHER_POLL_INTERVAL_SECONDS",
+    "AUTOMATIC_AI_GENERATION",
 )
 
 
@@ -56,6 +57,7 @@ def test_defaults_and_project_relative_paths(monkeypatch: pytest.MonkeyPatch) ->
     assert settings.file_stability_timeout_seconds == 300
     assert not settings.folder_watcher_use_polling
     assert settings.folder_watcher_poll_interval_seconds == 2
+    assert settings.automatic_ai_generation is False
 
 
 def test_ingestion_folders_must_be_distinct_and_non_nested(tmp_path: Path) -> None:
@@ -85,11 +87,13 @@ def test_environment_overrides_defaults(monkeypatch: pytest.MonkeyPatch, tmp_pat
     clear_settings_environment(monkeypatch)
     monkeypatch.setenv("LOG_LEVEL", "debug")
     monkeypatch.setenv("INPUT_FOLDER", str(tmp_path / "incoming"))
+    monkeypatch.setenv("AUTOMATIC_AI_GENERATION", "true")
 
     settings = Settings(_env_file=None)
 
     assert settings.log_level == "DEBUG"
     assert settings.input_folder == (tmp_path / "incoming").resolve()
+    assert settings.automatic_ai_generation is True
 
 
 def test_dotenv_loading_uses_placeholders_safely(

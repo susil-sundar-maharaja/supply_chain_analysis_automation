@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
 
-from sqlalchemy import Engine, select, update
+from sqlalchemy import Engine, case, select, update
 
 from supply_chain_analytics.ai.models import (
     ClaimDisposition, ClaimResult, EvidenceSnapshot, GenerationContractError,
@@ -78,9 +78,22 @@ class AIInsightRepository:
                        _generations.c.generation_id.desc())).mappings().all()
         return tuple(_record(row) for row in rows)
 
+    def automatic_attempt(self, run_id: UUID) -> PersistedGenerationRecord | None:
+        """Find any unfiltered attempt; success wins, then unresolved pending."""
+        with self._engine.connect() as connection:
+            row = connection.execute(select(_generations).where(
+                _generations.c.ingestion_run_id == run_id,
+                _generations.c.filter_hash == _unfiltered_hash(),
+            ).order_by(case(
+                (_generations.c.status == GenerationStatus.SUCCEEDED, 0),
+                (_generations.c.status == GenerationStatus.PENDING, 1),
+                else_=2,
+            ), _generations.c.created_at.desc()).limit(1)).mappings().one_or_none()
+        return _record(row) if row else None
+
     def claim(
         self, snapshot: EvidenceSnapshot, identity: GenerationRequestIdentity,
-        *, now: datetime | None = None,
+        *, now: datetime | None = None, automatic: bool = False,
     ) -> ClaimResult:
         current = _utc_now(now)
         if (snapshot.associated_run_id != identity.run_id or
@@ -94,8 +107,28 @@ class AIInsightRepository:
             run_status = connection.execute(select(_runs.c.status).where(
                 _runs.c.ingestion_run_id == identity.run_id
             ).with_for_update()).scalar_one_or_none()
-            if run_status != "ANALYTICS_READY":
+            if run_status not in {"ANALYTICS_READY", "AI_PENDING", "COMPLETED"}:
                 raise GenerationContractError("run is not analytics-ready")
+
+            if automatic:
+                # The run row lock serializes this check with manual claims.
+                # Never replay an old unfiltered attempt, even if its lease or
+                # request key changed after an unknown external outcome.
+                prior = connection.execute(select(_generations).where(
+                    _generations.c.ingestion_run_id == identity.run_id,
+                    _generations.c.filter_hash == _unfiltered_hash(),
+                ).order_by(case(
+                    (_generations.c.status == GenerationStatus.SUCCEEDED, 0),
+                    (_generations.c.status == GenerationStatus.PENDING, 1),
+                    else_=2,
+                ), _generations.c.created_at.desc()).limit(1)).mappings().one_or_none()
+                if prior is not None:
+                    disposition = {
+                        GenerationStatus.SUCCEEDED: ClaimDisposition.REUSED_SUCCESS,
+                        GenerationStatus.PENDING: ClaimDisposition.REUSED_PENDING,
+                        GenerationStatus.FAILED: ClaimDisposition.REUSED_FAILURE,
+                    }[GenerationStatus(prior.status)]
+                    return ClaimResult(disposition, _record(prior))
 
             rows = connection.execute(select(_generations).where(
                 _generations.c.request_key == identity.request_key

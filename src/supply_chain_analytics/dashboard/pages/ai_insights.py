@@ -143,7 +143,7 @@ except Exception as exc:
     st.stop()
 
 if run_id is None:
-    st.info("No ANALYTICS_READY analytical run is available. Complete an ingestion and loading run first.")
+    st.info("No analytically ready run is available. Complete an ingestion and loading run first.")
     st.stop()
 
 st.write(f"Latest eligible analytical run: **{run_id}**")

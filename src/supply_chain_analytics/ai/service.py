@@ -68,7 +68,8 @@ class AIInsightService:
         self._repository = repository or AIInsightRepository(engine)
 
     def generate(
-        self, run_id: UUID, filters: AnalyticsFilters = AnalyticsFilters(),
+        self, run_id: UUID, filters: AnalyticsFilters = AnalyticsFilters(), *,
+        automatic: bool = False,
     ) -> GenerationResult:
         # Read-only eligibility check precedes provider configuration. The
         # evidence builder independently requires the latest ready run.
@@ -76,7 +77,7 @@ class AIInsightService:
             status = connection.execute(select(tables.ingestion_runs.c.status).where(
                 tables.ingestion_runs.c.ingestion_run_id == run_id
             )).scalar_one_or_none()
-        if status != "ANALYTICS_READY":
+        if status not in {"ANALYTICS_READY", "AI_PENDING", "COMPLETED"}:
             return GenerationResult(GenerationOutcome.NO_EVIDENCE)
 
         provider = self._provider
@@ -99,11 +100,15 @@ class AIInsightService:
             snapshot, model_id=MODEL_ID, prompt_version=PROMPT_VERSION,
             schema_version=OUTPUT_SCHEMA_VERSION,
         )
-        claim = self._repository.claim(snapshot, identity)
+        claim = (self._repository.claim(snapshot, identity, automatic=True) if automatic
+                 else self._repository.claim(snapshot, identity))
         if claim.disposition == ClaimDisposition.REUSED_SUCCESS:
             return GenerationResult(GenerationOutcome.SUCCEEDED, claim.record)
         if claim.disposition == ClaimDisposition.REUSED_PENDING:
             return GenerationResult(GenerationOutcome.PENDING, claim.record)
+        if claim.disposition == ClaimDisposition.REUSED_FAILURE:
+            return GenerationResult(GenerationOutcome.FAILED, claim.record,
+                                    claim.record.safe_error_code)
         if claim.disposition == ClaimDisposition.FILTER_LIMIT_REACHED:
             return GenerationResult(GenerationOutcome.FILTER_LIMIT_REACHED)
 

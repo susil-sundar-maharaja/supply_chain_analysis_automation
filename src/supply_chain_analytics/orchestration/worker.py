@@ -1,4 +1,4 @@
-"""Single-worker, PostgreSQL-backed handoff from M3 through M6 readiness."""
+"""Single-worker, PostgreSQL-backed handoff through optional M8 insights."""
 
 from __future__ import annotations
 
@@ -13,16 +13,23 @@ from sqlalchemy import Engine, func, select, text, tuple_
 from sqlalchemy.engine import Connection
 
 from supply_chain_analytics.config.settings import Settings
+from supply_chain_analytics.ai.models import GenerationStatus, SafeErrorCode
+from supply_chain_analytics.ai.repository import AIInsightRepository
+from supply_chain_analytics.ai.service import AIInsightService, GenerationOutcome, GenerationResult
 from supply_chain_analytics.database import tables
 from supply_chain_analytics.etl.models import BatchStatus, ETLRecoveryError, ETLTechnicalError
 from supply_chain_analytics.etl.pipeline import ETLPipeline
 from supply_chain_analytics.etl.repository import ETLRepository
 from supply_chain_analytics.kpi.service import KPIService
+from supply_chain_analytics.kpi.models import AnalyticsFilters
 from supply_chain_analytics.loading.loader import DataLoader
 
 
 LOGGER = logging.getLogger(__name__)
 _WORKER_LOCK = 1295597874  # Stable application-wide PostgreSQL bigint advisory lock.
+_RECORDED_AI_FAILURES = {
+    SafeErrorCode.AUTHENTICATION, SafeErrorCode.RATE_LIMIT, SafeErrorCode.INVALID_OUTPUT,
+}
 
 
 class ManualRecoveryRequired(RuntimeError):
@@ -69,7 +76,10 @@ class OrchestrationRepository:
             ).where(
                 tables.ingestion_runs.c.source_type == "folder",
                 tables.ingestion_runs.c.completed_at.is_(None),
-                tables.ingestion_runs.c.status.in_(("RECEIVED", "VALIDATING", "TRANSFORMING", "LOADING")),
+                tables.ingestion_runs.c.status.in_((
+                    "RECEIVED", "VALIDATING", "TRANSFORMING", "LOADING",
+                    "ANALYTICS_READY", "AI_PENDING",
+                )),
             )
             if cursor is not None:
                 statement = statement.where(tuple_(
@@ -91,8 +101,27 @@ class OrchestrationRepository:
     def has_loaded_runs(self) -> bool:
         with self.engine.connect() as connection:
             return connection.scalar(select(tables.ingestion_runs.c.ingestion_run_id)
-                                     .where(tables.ingestion_runs.c.status == "ANALYTICS_READY")
+                                     .where(tables.ingestion_runs.c.status.in_(
+                                         ("ANALYTICS_READY", "AI_PENDING", "COMPLETED")))
                                      .limit(1)) is not None
+
+    def transition(self, run_id: UUID, expected: str, new: str) -> bool:
+        if (expected, new) not in {
+            ("ANALYTICS_READY", "AI_PENDING"),
+            ("ANALYTICS_READY", "COMPLETED"),
+            ("AI_PENDING", "COMPLETED"),
+        }:
+            raise ValueError("invalid orchestration run transition")
+        values = {"status": new}
+        if new == "COMPLETED":
+            values["completed_at"] = func.now()
+        with self.engine.begin() as connection:
+            changed = connection.execute(tables.ingestion_runs.update().where(
+                tables.ingestion_runs.c.ingestion_run_id == run_id,
+                tables.ingestion_runs.c.source_type == "folder",
+                tables.ingestion_runs.c.status == expected,
+            ).values(**values))
+        return changed.rowcount == 1
 
     def state(self, run_id: UUID) -> dict | None:
         with self.engine.connect() as connection:
@@ -151,6 +180,9 @@ class OrchestrationService:
         self.etl = ETLPipeline(settings, ETLRepository(engine))
         self.loader = DataLoader(engine)
         self.kpis = KPIService(engine)
+        self.ai = AIInsightService(engine, settings=settings)
+        self.ai_repository = AIInsightRepository(engine)
+        self.automatic_ai_generation = settings.automatic_ai_generation
         self.ownership_check = ownership_check or (lambda: None)
 
     def process_run(self, run_id: UUID) -> str:
@@ -159,7 +191,13 @@ class OrchestrationService:
             raise ManualRecoveryRequired("RUN_NOT_FOUND_OR_NOT_FOLDER")
         status = state["status"]
         if status == "ANALYTICS_READY":
-            return "already_loaded"
+            self.ownership_check()
+            self.kpis.get_manufacturing_kpis()
+            return self._finish_loaded_run(run_id, status)
+        if status == "AI_PENDING":
+            return self._finish_loaded_run(run_id, status)
+        if status == "COMPLETED":
+            return "already_completed"
         if status in {"DUPLICATE", "REJECTED"}:
             return "skipped"
         if status == "VALIDATING":
@@ -197,7 +235,44 @@ class OrchestrationService:
         self.ownership_check()
         # M6 remains the only authority for KPI calculations.
         self.kpis.get_manufacturing_kpis()
-        return "already_loaded" if load_result.already_loaded else "analytics_ready"
+        return self._finish_loaded_run(run_id, "ANALYTICS_READY")
+
+    def _finish_loaded_run(self, run_id: UUID, status: str) -> str:
+        self.ownership_check()
+        if status == "ANALYTICS_READY":
+            if not self.automatic_ai_generation:
+                if not self.repository.transition(run_id, "ANALYTICS_READY", "COMPLETED"):
+                    raise ManualRecoveryRequired("RUN_STATE_CHANGED")
+                return "completed_ai_skipped"
+            if not self.repository.transition(run_id, "ANALYTICS_READY", "AI_PENDING"):
+                raise ManualRecoveryRequired("RUN_STATE_CHANGED")
+        elif status != "AI_PENDING":
+            raise ManualRecoveryRequired("RUN_STATE_UNSAFE_" + status)
+
+        prior = self.ai_repository.automatic_attempt(run_id)
+        if prior is None:
+            if not self.automatic_ai_generation:
+                raise ManualRecoveryRequired("AI_DISABLED_PENDING")
+            self.ownership_check()
+            result = self.ai.generate(run_id, AnalyticsFilters(), automatic=True)
+        elif prior.status == GenerationStatus.SUCCEEDED:
+            result = GenerationResult(GenerationOutcome.SUCCEEDED, prior)
+        elif prior.status == GenerationStatus.FAILED:
+            result = GenerationResult(GenerationOutcome.FAILED, prior, prior.safe_error_code)
+        else:
+            raise ManualRecoveryRequired("AI_OUTCOME_UNRESOLVED")
+
+        self.ownership_check()
+        if result.outcome == GenerationOutcome.SUCCEEDED and result.record is not None:
+            outcome = "completed_ai_succeeded"
+        elif (result.outcome == GenerationOutcome.FAILED and result.record is not None
+              and result.record.safe_error_code in _RECORDED_AI_FAILURES):
+            outcome = "completed_ai_failed"
+        else:
+            raise ManualRecoveryRequired("AI_OUTCOME_UNRESOLVED")
+        if not self.repository.transition(run_id, "AI_PENDING", "COMPLETED"):
+            raise ManualRecoveryRequired("RUN_STATE_CHANGED")
+        return outcome
 
     def _verify_archive(self, run_id: UUID) -> None:
         try:

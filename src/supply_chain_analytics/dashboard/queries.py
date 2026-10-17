@@ -23,6 +23,7 @@ from supply_chain_analytics.kpi import (
 logger = logging.getLogger(__name__)
 RUN_HISTORY_LIMIT = 100
 DQ_EVIDENCE_LIMIT = 100
+ANALYTICS_READY_STATUSES = ("ANALYTICS_READY", "AI_PENDING", "COMPLETED")
 
 
 @st.cache_resource
@@ -214,7 +215,7 @@ def get_run_freshness() -> dict[str, Any]:
     )
     successful = _read(
         select(runs.c.ingestion_run_id, runs.c.received_at, runs.c.completed_at)
-        .where(runs.c.status == "ANALYTICS_READY")
+        .where(runs.c.status.in_(ANALYTICS_READY_STATUSES))
         .order_by(runs.c.received_at.desc(), runs.c.ingestion_run_id.desc())
         .limit(1)
     )
@@ -222,7 +223,7 @@ def get_run_freshness() -> dict[str, Any]:
     successful_row = dict(successful[0]) if successful else None
     stale = bool(
         latest_row
-        and latest_row["status"] != "ANALYTICS_READY"
+        and latest_row["status"] not in ANALYTICS_READY_STATUSES
         and successful_row
         and (latest_row["received_at"], latest_row["ingestion_run_id"])
         > (successful_row["received_at"], successful_row["ingestion_run_id"])

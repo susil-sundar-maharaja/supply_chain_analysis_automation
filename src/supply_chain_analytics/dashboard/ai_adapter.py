@@ -56,7 +56,7 @@ class EvidenceReference:
 
 
 def eligible_run_id() -> UUID | None:
-    """Use M7's latest successful ANALYTICS_READY run, never the latest failed run."""
+    """Use M7's latest analytically ready run, never the latest failed run."""
     successful = queries.get_run_freshness().get("last_successful")
     if not successful or not successful.get("ingestion_run_id"):
         return None

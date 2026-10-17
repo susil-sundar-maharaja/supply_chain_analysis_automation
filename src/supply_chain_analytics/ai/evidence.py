@@ -113,10 +113,10 @@ def build_evidence(engine: Engine, run_id: UUID, filters: AnalyticsFilters) -> E
             run_status = connection.execute(select(tables.ingestion_runs.c.status).where(
                 tables.ingestion_runs.c.ingestion_run_id == run_id
             )).scalar_one_or_none()
-            if run_status != "ANALYTICS_READY":
+            if run_status not in {"ANALYTICS_READY", "AI_PENDING", "COMPLETED"}:
                 raise EvidenceContractError("run is not analytics-ready")
             latest_success = connection.execute(select(tables.ingestion_runs.c.ingestion_run_id).where(
-                tables.ingestion_runs.c.status == "ANALYTICS_READY"
+                tables.ingestion_runs.c.status.in_(("ANALYTICS_READY", "AI_PENDING", "COMPLETED"))
             ).order_by(tables.ingestion_runs.c.received_at.desc(),
                        tables.ingestion_runs.c.ingestion_run_id.desc()).limit(1)).scalar_one()
             if latest_success != run_id:

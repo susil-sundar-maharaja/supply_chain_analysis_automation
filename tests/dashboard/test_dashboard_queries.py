@@ -93,6 +93,10 @@ def test_freshness_selects_latest_ready_run_by_received_time_and_stable_id(monke
     freshness = queries.get_run_freshness.__wrapped__()
     assert freshness["last_successful"]["ingestion_run_id"] == second
     assert freshness["stale"] is True
+    successful_sql = str(statements[1].compile(
+        dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}))
+    assert all(status in successful_sql for status in
+               ("ANALYTICS_READY", "AI_PENDING", "COMPLETED"))
     for statement in statements:
         sql = str(statement.compile(dialect=postgresql.dialect()))
         assert "received_at DESC, ops.ingestion_runs.ingestion_run_id DESC" in sql
@@ -112,8 +116,10 @@ def test_freshness_cases_do_not_require_completion_timestamp(monkeypatch) -> Non
         assert result["stale"] is stale
 
     check(None, None, False)
-    check(ready, ready, False)
-    check({**ready, "completed_at": when}, {**ready, "completed_at": when}, False)
+    for status in ("ANALYTICS_READY", "AI_PENDING", "COMPLETED"):
+        analytic = {**ready, "status": status}
+        check(analytic, analytic, False)
+        check({**analytic, "completed_at": when}, {**analytic, "completed_at": when}, False)
     for status in ("RECEIVED", "FAILED"):
         check({"ingestion_run_id": later_id, "status": status,
                "received_at": when + timedelta(minutes=1), "completed_at": None}, ready, True)

@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 import hashlib
+import json
+from datetime import datetime, timedelta, timezone
 from time import monotonic, sleep
 from uuid import uuid4
 
@@ -9,6 +11,11 @@ import pytest
 from sqlalchemy import delete, func, insert, select, text
 
 from supply_chain_analytics.config.settings import Settings
+from supply_chain_analytics.ai.models import ClaimDisposition, GenerationRequestIdentity, SafeErrorCode
+from supply_chain_analytics.ai.prompts import OUTPUT_SCHEMA_VERSION, PROMPT_VERSION, validate_structured_response
+from supply_chain_analytics.ai.provider import MODEL_ID, ProviderFailure, ProviderResult
+from supply_chain_analytics.ai.repository import AIInsightRepository
+from supply_chain_analytics.ai.service import AIInsightService, GenerationOutcome
 from supply_chain_analytics.database import tables
 from supply_chain_analytics.database.connection import create_database_engine
 from supply_chain_analytics.ingestion.repository import IngestionRepository
@@ -22,6 +29,7 @@ from supply_chain_analytics.orchestration.worker import (
     WorkerUnavailable,
 )
 from tests.etl.conftest import make_raw_rows
+from tests.ai_generation_support import make_snapshot
 from tests.integration._database import require_integration_database
 
 
@@ -83,12 +91,12 @@ def test_csv_to_analytics_restart_recovery_and_duplicate(engine, settings: Setti
     assert first.run_id in repository.incomplete_runs()
 
     service = OrchestrationService(engine, settings)
-    assert service.process_run(first.run_id) == "analytics_ready"
+    assert service.process_run(first.run_id) == "completed_ai_skipped"
     with engine.connect() as connection:
         run = connection.execute(select(tables.ingestion_runs)
                                  .where(tables.ingestion_runs.c.ingestion_run_id == first.run_id)
                                  ).mappings().one()
-        assert run.status == "ANALYTICS_READY"
+        assert run.status == "COMPLETED"
         assert run.accepted_row_count == 3
         assert _count(connection, tables.etl_checkpoints, first.run_id) == 1
         dq_before = _count(connection, tables.data_quality_events, first.run_id)
@@ -96,7 +104,7 @@ def test_csv_to_analytics_restart_recovery_and_duplicate(engine, settings: Setti
         assert lines_before == 3
 
     restarted = OrchestrationService(engine, settings)
-    assert restarted.process_run(first.run_id) == "already_loaded"
+    assert restarted.process_run(first.run_id) == "already_completed"
     duplicate = _ingest(engine, settings, "duplicate.csv")
     assert duplicate.status == "DUPLICATE"
     assert restarted.process_run(duplicate.run_id) == "skipped"
@@ -114,7 +122,7 @@ def test_completed_m4_checkpoint_reconstructs_without_new_dq(engine, settings: S
     ETLPipeline(settings, ETLRepository(engine)).run(first.run_id)
     with engine.connect() as connection:
         before = _count(connection, tables.data_quality_events, first.run_id)
-    assert OrchestrationService(engine, settings).process_run(first.run_id) == "analytics_ready"
+    assert OrchestrationService(engine, settings).process_run(first.run_id) == "completed_ai_skipped"
     with engine.connect() as connection:
         assert _count(connection, tables.data_quality_events, first.run_id) == before
         assert _count(connection, tables.etl_checkpoints, first.run_id) == 1
@@ -147,10 +155,10 @@ def test_worker_startup_recovers_archived_received_run(engine, settings: Setting
             with engine.connect() as connection:
                 status = connection.scalar(select(tables.ingestion_runs.c.status)
                                            .where(tables.ingestion_runs.c.ingestion_run_id == first.run_id))
-            if status == "ANALYTICS_READY":
+            if status == "COMPLETED":
                 break
             sleep(0.1)
-        assert status == "ANALYTICS_READY"
+        assert status == "COMPLETED"
     finally:
         worker.stop()
 
@@ -161,7 +169,7 @@ def test_interrupted_validation_without_evidence_retries_safely(engine, settings
         connection.execute(tables.ingestion_runs.update()
                            .where(tables.ingestion_runs.c.ingestion_run_id == first.run_id)
                            .values(status="VALIDATING"))
-    assert OrchestrationService(engine, settings).process_run(first.run_id) == "analytics_ready"
+    assert OrchestrationService(engine, settings).process_run(first.run_id) == "completed_ai_skipped"
     with engine.connect() as connection:
         assert _count(connection, tables.etl_checkpoints, first.run_id) == 1
 
@@ -251,9 +259,110 @@ def test_folder_watcher_runs_full_automated_pipeline(engine, settings: Settings)
             with engine.connect() as connection:
                 status = connection.scalar(select(tables.ingestion_runs.c.status)
                                            .where(tables.ingestion_runs.c.original_filename == name))
-            if status == "ANALYTICS_READY":
+            if status == "COMPLETED":
                 break
             sleep(0.1)
-        assert status == "ANALYTICS_READY"
+        assert status == "COMPLETED"
     finally:
         watcher.stop()
+
+
+class _FakeAIProvider:
+    def __init__(self, failure: SafeErrorCode | None = None) -> None:
+        self.calls = 0
+        self.failure = failure
+
+    def generate(self, snapshot):
+        self.calls += 1
+        if self.failure:
+            raise ProviderFailure(self.failure)
+        coded = {
+            "executive_summary": {"observation_code": "EXEC_KPI_AVAILABLE",
+                                  "uncertainty_code": "NONE", "evidence_ids": ["kpi:otif_pct"]},
+            "positive_signals": [], "risks": [], "possible_drivers": [],
+            "recommended_checks": [], "data_quality_caveats": [],
+        }
+        return ProviderResult(validate_structured_response(json.dumps(coded), snapshot), None)
+
+
+def _automatic_service(engine, settings, provider, monkeypatch):
+    monkeypatch.setattr("supply_chain_analytics.ai.service.build_evidence",
+                        lambda unused_engine, run_id, filters: make_snapshot(run_id, filters))
+    service = OrchestrationService(engine, settings)
+    service.automatic_ai_generation = True
+    service.ai = AIInsightService(engine, provider=provider)
+    return service
+
+
+def test_auto_ai_success_and_restart_reuse_in_isolated_database(engine, settings, monkeypatch) -> None:
+    first = _ingest(engine, settings, "auto-success.csv")
+    provider = _FakeAIProvider()
+    service = _automatic_service(engine, settings, provider, monkeypatch)
+    assert service.process_run(first.run_id) == "completed_ai_succeeded"
+    assert provider.calls == 1
+    with engine.connect() as connection:
+        run = connection.execute(select(tables.ingestion_runs.c.status, tables.ingestion_runs.c.completed_at)
+                                 .where(tables.ingestion_runs.c.ingestion_run_id == first.run_id)).one()
+        assert run.status == "COMPLETED" and run.completed_at is not None
+        assert _count(connection, tables.ai_insight_generations, first.run_id) == 1
+    restarted = _automatic_service(engine, settings, provider, monkeypatch)
+    assert restarted.process_run(first.run_id) == "already_completed"
+    assert AIInsightService(engine, provider=provider).generate(first.run_id).outcome == GenerationOutcome.SUCCEEDED
+    assert provider.calls == 1
+
+
+def test_auto_timeout_remains_pending_and_restart_never_replays(engine, settings, monkeypatch) -> None:
+    first = _ingest(engine, settings, "auto-timeout.csv")
+    provider = _FakeAIProvider(SafeErrorCode.TIMEOUT)
+    service = _automatic_service(engine, settings, provider, monkeypatch)
+    with pytest.raises(ManualRecoveryRequired, match="AI_OUTCOME_UNRESOLVED"):
+        service.process_run(first.run_id)
+    assert provider.calls == 1
+    with engine.connect() as connection:
+        assert connection.scalar(select(tables.ingestion_runs.c.status).where(
+            tables.ingestion_runs.c.ingestion_run_id == first.run_id)) == "AI_PENDING"
+        assert _count(connection, tables.ai_insight_generations, first.run_id) == 1
+    restarted = _automatic_service(engine, settings, provider, monkeypatch)
+    with pytest.raises(ManualRecoveryRequired, match="AI_OUTCOME_UNRESOLVED"):
+        restarted.process_run(first.run_id)
+    assert provider.calls == 1
+
+
+@pytest.mark.parametrize("code", [
+    SafeErrorCode.AUTHENTICATION, SafeErrorCode.RATE_LIMIT, SafeErrorCode.INVALID_OUTPUT,
+])
+def test_recorded_known_ai_failure_completes_without_replay(engine, settings, monkeypatch, code) -> None:
+    first = _ingest(engine, settings, f"auto-failure-{code.value.lower()}.csv")
+    provider = _FakeAIProvider(code)
+    service = _automatic_service(engine, settings, provider, monkeypatch)
+    assert service.process_run(first.run_id) == "completed_ai_failed"
+    assert provider.calls == 1
+    with engine.connect() as connection:
+        assert connection.scalar(select(tables.ingestion_runs.c.status).where(
+            tables.ingestion_runs.c.ingestion_run_id == first.run_id)) == "COMPLETED"
+        assert connection.scalar(select(tables.ai_insight_generations.c.safe_error_code).where(
+            tables.ai_insight_generations.c.ingestion_run_id == first.run_id)) == code
+    assert _automatic_service(engine, settings, provider, monkeypatch).process_run(first.run_id) == "already_completed"
+    assert provider.calls == 1
+
+
+def test_expired_claim_is_not_automatically_replayed(engine, settings) -> None:
+    first = _ingest(engine, settings, "expired-claim.csv")
+    assert OrchestrationService(engine, settings).process_run(first.run_id) == "completed_ai_skipped"
+    snapshot = make_snapshot(first.run_id)
+    identity = GenerationRequestIdentity.for_snapshot(
+        snapshot, model_id=MODEL_ID, prompt_version=PROMPT_VERSION,
+        schema_version=OUTPUT_SCHEMA_VERSION,
+    )
+    repository = AIInsightRepository(engine)
+    original = repository.claim(snapshot, identity)
+    past = datetime.now(timezone.utc) - timedelta(minutes=3)
+    with engine.begin() as connection:
+        connection.execute(tables.ai_insight_generations.update().where(
+            tables.ai_insight_generations.c.generation_id == original.record.generation_id
+        ).values(created_at=past, started_at=past, lease_expires_at=past + timedelta(seconds=120)))
+    resumed = repository.claim(snapshot, identity, automatic=True)
+    assert resumed.disposition == ClaimDisposition.REUSED_PENDING
+    assert resumed.record.generation_id == original.record.generation_id
+    with engine.connect() as connection:
+        assert _count(connection, tables.ai_insight_generations, first.run_id) == 1

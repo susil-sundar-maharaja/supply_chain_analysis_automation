@@ -7,6 +7,9 @@ from uuid import uuid4
 import pytest
 
 from supply_chain_analytics.etl.models import BatchStatus, ETLRecoveryError
+from supply_chain_analytics.ai.models import GenerationStatus, SafeErrorCode
+from supply_chain_analytics.ai.service import GenerationOutcome, GenerationResult
+from supply_chain_analytics.kpi.models import AnalyticsFilters
 from supply_chain_analytics.orchestration.worker import (
     ManualRecoveryRequired,
     OrchestrationRepository,
@@ -38,13 +41,17 @@ def service_for(status: str, *, checkpoint: str | None = None,
                                                         reconciliation_passed=True,
                                                         already_loaded=False)
     service.kpis = Mock()
+    service.ai = Mock()
+    service.ai_repository = Mock()
+    service.ai_repository.automatic_attempt.return_value = None
+    service.automatic_ai_generation = False
     service.ownership_check = Mock()
     return run_id, service
 
 
 def test_received_run_uses_m4_then_m5_then_m6() -> None:
     run_id, service = service_for("RECEIVED")
-    assert service.process_run(run_id) == "analytics_ready"
+    assert service.process_run(run_id) == "completed_ai_skipped"
     assert service.etl._verify_archive.call_count == 2
     service.etl.run.assert_called_once_with(run_id)
     service.etl.reconstruct.assert_not_called()
@@ -54,13 +61,13 @@ def test_received_run_uses_m4_then_m5_then_m6() -> None:
 
 def test_archived_received_run_is_processed_from_persisted_id() -> None:
     run_id, service = service_for("RECEIVED")
-    assert service.process_run(run_id) == "analytics_ready"
+    assert service.process_run(run_id) == "completed_ai_skipped"
     service.repository.state.assert_called_with(run_id)
 
 
 def test_checkpoint_recovery_reconstructs_without_m4_write() -> None:
     run_id, service = service_for("TRANSFORMING", checkpoint="READY_FOR_LOADING")
-    assert service.process_run(run_id) == "analytics_ready"
+    assert service.process_run(run_id) == "completed_ai_skipped"
     service.etl.reconstruct.assert_called_once_with(run_id)
     service.etl.run.assert_not_called()
     service.loader.load.assert_called_once_with(service.etl.reconstruct.return_value)
@@ -76,7 +83,7 @@ def test_incompatible_checkpoint_requires_manual_recovery() -> None:
 
 def test_interrupted_validation_retries_only_after_clean_evidence() -> None:
     run_id, service = service_for("VALIDATING")
-    assert service.process_run(run_id) == "analytics_ready"
+    assert service.process_run(run_id) == "completed_ai_skipped"
     service.repository.reset_interrupted_validation.assert_called_once_with(run_id)
     service.etl.run.assert_called_once_with(run_id)
 
@@ -97,10 +104,10 @@ def test_unsafe_interrupted_state_requires_manual_recovery(status: str) -> None:
     service.loader.load.assert_not_called()
 
 
-@pytest.mark.parametrize("status", ["DUPLICATE", "REJECTED", "ANALYTICS_READY"])
+@pytest.mark.parametrize("status", ["DUPLICATE", "REJECTED", "COMPLETED"])
 def test_terminal_state_never_reloads(status: str) -> None:
     run_id, service = service_for(status)
-    assert service.process_run(run_id) in {"skipped", "already_loaded"}
+    assert service.process_run(run_id) in {"skipped", "already_completed"}
     service.etl.run.assert_not_called()
     service.loader.load.assert_not_called()
 
@@ -138,7 +145,7 @@ def test_kpi_failure_does_not_retry_loading() -> None:
 def test_m5_already_loaded_race_is_safe() -> None:
     run_id, service = service_for("TRANSFORMING")
     service.loader.load.return_value.already_loaded = True
-    assert service.process_run(run_id) == "already_loaded"
+    assert service.process_run(run_id) == "completed_ai_skipped"
     service.kpis.get_manufacturing_kpis.assert_called_once()
 
 
@@ -174,3 +181,116 @@ def test_bounded_queue_defers_to_durable_database_sweep() -> None:
     worker.queue = Queue(maxsize=1)
     assert worker.enqueue(uuid4())
     assert not worker.enqueue(uuid4())
+
+
+def test_disabled_ai_completes_without_provider_or_history() -> None:
+    run_id, service = service_for("ANALYTICS_READY")
+    assert service.process_run(run_id) == "completed_ai_skipped"
+    service.repository.transition.assert_called_once_with(run_id, "ANALYTICS_READY", "COMPLETED")
+    service.ai.generate.assert_not_called()
+    service.ai_repository.automatic_attempt.assert_not_called()
+
+
+def test_automatic_ai_success_completes_once() -> None:
+    run_id, service = service_for("ANALYTICS_READY")
+    service.automatic_ai_generation = True
+    saved = SimpleNamespace(status=GenerationStatus.SUCCEEDED, safe_error_code=None)
+    service.ai.generate.return_value = GenerationResult(GenerationOutcome.SUCCEEDED, saved)
+    assert service.process_run(run_id) == "completed_ai_succeeded"
+    service.ai.generate.assert_called_once_with(run_id, AnalyticsFilters(), automatic=True)
+    assert service.repository.transition.call_args_list == [
+        ((run_id, "ANALYTICS_READY", "AI_PENDING"),),
+        ((run_id, "AI_PENDING", "COMPLETED"),),
+    ]
+    service.repository.state.return_value["status"] = "COMPLETED"
+    assert service.process_run(run_id) == "already_completed"
+    service.ai.generate.assert_called_once()
+
+
+@pytest.mark.parametrize("code,completed", [
+    (SafeErrorCode.AUTHENTICATION, True),
+    (SafeErrorCode.RATE_LIMIT, True),
+    (SafeErrorCode.INVALID_OUTPUT, True),
+    (SafeErrorCode.TIMEOUT, False),
+    (SafeErrorCode.PROVIDER_UNAVAILABLE, False),
+    (SafeErrorCode.PROVIDER_ERROR, False),
+])
+def test_recorded_ai_failure_classifies_ambiguous_outcomes(code, completed) -> None:
+    run_id, service = service_for("AI_PENDING")
+    service.automatic_ai_generation = True
+    saved = SimpleNamespace(status=GenerationStatus.FAILED, safe_error_code=code)
+    service.ai_repository.automatic_attempt.return_value = saved
+    if completed:
+        assert service.process_run(run_id) == "completed_ai_failed"
+        service.repository.transition.assert_called_once_with(run_id, "AI_PENDING", "COMPLETED")
+    else:
+        with pytest.raises(ManualRecoveryRequired, match="AI_OUTCOME_UNRESOLVED"):
+            service.process_run(run_id)
+        service.repository.transition.assert_not_called()
+    service.ai.generate.assert_not_called()
+
+
+@pytest.mark.parametrize("status", [GenerationStatus.PENDING, GenerationStatus.SUCCEEDED])
+def test_restart_reuses_prior_ai_attempt_without_provider(status) -> None:
+    run_id, service = service_for("AI_PENDING")
+    service.automatic_ai_generation = True
+    service.ai_repository.automatic_attempt.return_value = SimpleNamespace(
+        status=status, safe_error_code=None,
+    )
+    if status == GenerationStatus.PENDING:
+        with pytest.raises(ManualRecoveryRequired, match="AI_OUTCOME_UNRESOLVED"):
+            service.process_run(run_id)
+        service.repository.transition.assert_not_called()
+    else:
+        assert service.process_run(run_id) == "completed_ai_succeeded"
+    service.ai.generate.assert_not_called()
+
+
+def test_interrupted_ai_without_claim_can_resume_once() -> None:
+    run_id, service = service_for("AI_PENDING")
+    service.automatic_ai_generation = True
+    saved = SimpleNamespace(status=GenerationStatus.SUCCEEDED, safe_error_code=None)
+    service.ai.generate.return_value = GenerationResult(GenerationOutcome.SUCCEEDED, saved)
+    assert service.process_run(run_id) == "completed_ai_succeeded"
+    service.ai.generate.assert_called_once_with(run_id, AnalyticsFilters(), automatic=True)
+
+
+def test_disabling_ai_during_pending_state_does_not_start_provider() -> None:
+    run_id, service = service_for("AI_PENDING")
+    with pytest.raises(ManualRecoveryRequired, match="AI_DISABLED_PENDING"):
+        service.process_run(run_id)
+    service.ai.generate.assert_not_called()
+    service.repository.transition.assert_not_called()
+
+
+@pytest.mark.parametrize("outcome", [
+    GenerationOutcome.MISSING_KEY, GenerationOutcome.NO_EVIDENCE,
+    GenerationOutcome.INVALID_EVIDENCE, GenerationOutcome.STALE,
+])
+def test_ai_without_record_stays_pending_for_review(outcome) -> None:
+    run_id, service = service_for("AI_PENDING")
+    service.automatic_ai_generation = True
+    service.ai.generate.return_value = GenerationResult(outcome)
+    with pytest.raises(ManualRecoveryRequired, match="AI_OUTCOME_UNRESOLVED"):
+        service.process_run(run_id)
+    service.repository.transition.assert_not_called()
+
+
+def test_guarded_transition_failure_stops_processing() -> None:
+    run_id, service = service_for("ANALYTICS_READY")
+    service.repository.transition.return_value = False
+    with pytest.raises(ManualRecoveryRequired, match="RUN_STATE_CHANGED"):
+        service.process_run(run_id)
+    service.ai.generate.assert_not_called()
+
+
+def test_lock_loss_after_ai_result_leaves_run_pending_for_recovery() -> None:
+    run_id, service = service_for("AI_PENDING")
+    service.automatic_ai_generation = True
+    saved = SimpleNamespace(status=GenerationStatus.SUCCEEDED, safe_error_code=None)
+    service.ai.generate.return_value = GenerationResult(GenerationOutcome.SUCCEEDED, saved)
+    service.ownership_check.side_effect = [None, None, WorkerUnavailable("lock lost")]
+    with pytest.raises(WorkerUnavailable, match="lock lost"):
+        service.process_run(run_id)
+    service.ai.generate.assert_called_once()
+    service.repository.transition.assert_not_called()

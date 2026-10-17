@@ -82,7 +82,7 @@ def test_no_run_is_safe_and_does_not_call_generation_or_options(dashboard_query_
     app = _open_page()
     assert app.title[0].value == "AI Insights"
     assert any("AI analysis of the available aggregate data" in item.value for item in app.info)
-    assert any("No ANALYTICS_READY analytical run" in item.value for item in app.info)
+    assert any("No analytically ready run" in item.value for item in app.info)
 
 
 def test_saved_success_is_readable_without_generation_and_shows_evidence(ai_page, monkeypatch):
