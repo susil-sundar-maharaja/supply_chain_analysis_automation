@@ -44,7 +44,7 @@ SQLite work files require restricted ownership and permissions, run-ID-specific 
 
 `INSPECT → REVIEW → IMPLEMENT → VERIFY → COMMIT`
 
-Advance **one stage at a time**. Inspect the exact stage scope and report findings; obtain explicit stage implementation approval after review. Implementation approval does not automatically authorize verification: present the implemented change for review and obtain separate verification approval before running the required tests, including destructive or 100K verification. Verification results do not automatically authorize a commit or the next stage. Review the exact changed-file list and results, then obtain explicit commit approval; do not push unless separately authorized. No implementation stage below has started.
+Advance **one stage at a time**. Inspect the exact stage scope and report findings; obtain explicit stage implementation approval after review. Implementation approval does not automatically authorize verification: present the implemented change for review and obtain separate verification approval before running the required tests, including destructive or 100K verification. Verification results do not automatically authorize a commit or the next stage. Review the exact changed-file list and results, then obtain explicit commit approval; do not push unless separately authorized. O2-A is complete; later implementation stages have not started.
 
 ## Milestones
 
@@ -62,13 +62,15 @@ Advance **one stage at a time**. Inspect the exact stage scope and report findin
 ### O2-A — Reader and SQLite scratch workspace
 
 - **Objective:** Add a configurable 5,000-row reader and bounded run-owned SQLite scratch layer without switching production routing.
-- **Expected files:** `src/supply_chain_analytics/etl/schemas.py`, new `src/supply_chain_analytics/etl/spool.py`, `src/supply_chain_analytics/config/settings.py`, `tests/etl/test_schemas.py`, and new `tests/etl/test_spool.py`. No migration expected.
+- **Implemented files:** New `src/supply_chain_analytics/etl/spool.py`, `src/supply_chain_analytics/config/settings.py`, `tests/etl/test_schemas.py`, and new `tests/etl/test_spool.py`. No migration was needed. The approved design deviation places the reader in `spool.py` instead of `schemas.py` to preserve the legacy checkpoint transformation identity.
 - **Prerequisites:** O1 plan reviewed; exact parsing/dtype and scratch ownership contracts approved.
 - **Acceptance criteria:** Logical source rows and typed/raw values match the legacy reader; chunk and buffer limits hold; no complete DataFrame or event collection accumulates; scratch cleanup is ownership-checked.
 - **Required tests:** Header/empty/malformed late row, cross-chunk source numbering, dtype/null/date equivalence, file permissions, crash/stale-file handling, and bounded-memory fixture tests.
-- **Risks:** SQLite type fidelity, scratch disk growth, and Windows file-lock/ACL behavior.
-- **Status:** **NOT STARTED**.
-- **Commit hash:** `PENDING`.
+- **Implemented and verified:** Configurable `ETL_SOURCE_CHUNK_ROWS` defaults to 5,000. The inactive chunk reader preserves legacy CSV parsing and logical source-row numbering. The disposable SQLite workspace uses explicit raw/typed columns, schema v2 mask metadata for exact dtype/nullability, bounded chunk writes and reads, run identity checks, and guarded cleanup. Windows ACL set-and-read verification passed for a normal user; directory, database, and active journal access was limited to the application user, SYSTEM, and Administrators. A v1 scratch workspace was rejected without deletion or modification; the immutable archive remains the recovery source.
+- **Verification:** Focused reader/workspace suite: **37 passed, 1 skipped**. Settings regression suite: **9 passed**. Exact raw, typed, and invalid-mask data fidelity passed, including cross-chunk and reopened-workspace checks. The real-symlink test was skipped because this Windows environment could not create a symlink; deterministic reparse-point rejection passed. Production ETL routing remains unchanged. The end-to-end 100K RAM target has not been measured.
+- **Remaining risks:** Scratch disk growth and full-pipeline resource use remain unmeasured. Global DQ, checkpoint handoff, M5 loading, and production cutover belong to later milestones.
+- **Status:** **VERIFIED / COMPLETED**.
+- **Commit:** See Git history for the O2-A closeout commit.
 
 ### O2-B — Global batch Data Quality
 

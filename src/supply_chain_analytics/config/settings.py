@@ -68,6 +68,13 @@ class Settings(BaseSettings):
         le=1.0,
         validation_alias="ETL_MAX_QUARANTINE_RATIO",
     )
+    etl_source_chunk_rows: int = Field(
+        default=5_000, gt=0, validation_alias="ETL_SOURCE_CHUNK_ROWS"
+    )
+    etl_scratch_folder: Path = Field(
+        default=Path.home() / "SupplyChainAnalyticsScratch",
+        validation_alias="ETL_SCRATCH_FOLDER",
+    )
 
     @field_validator("log_level")
     @classmethod
@@ -85,6 +92,13 @@ class Settings(BaseSettings):
         if value.is_absolute():
             return value.resolve()
         return (PROJECT_ROOT / value).resolve()
+
+    @field_validator("etl_scratch_folder")
+    @classmethod
+    def validate_scratch_path(cls, value: Path) -> Path:
+        if not value.is_absolute() or ".." in value.parts:
+            raise ValueError("ETL_SCRATCH_FOLDER must be an absolute path without traversal")
+        return value
 
     @model_validator(mode="after")
     def validate_ingestion_folders_and_timing(self) -> "Settings":
