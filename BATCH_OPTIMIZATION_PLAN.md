@@ -1,0 +1,128 @@
+# Batch Optimization Master Plan
+
+## Scope and decision boundary
+
+- Project: `E:\python\supply_chain_analysis_automation`
+- Reviewed design baseline: `e87888a2d865f93bfdcc78b48282508f72f751af`
+- O1 architecture inspection: **DESIGN REVIEWED AND APPROVED**. The planning-document commit is explicitly authorized. This approval does not authorize batch implementation, database work, or a 100K run.
+- Objective: reduce peak Python RAM through genuine 5,000-source-row batch processing while preserving exact ETL/Data Quality (DQ) results, PostgreSQL business data, all M6 KPI outputs, and safe restart behavior. Correctness, bounded RAM, and recovery take priority over speed.
+
+## Measured baseline and provisional target
+
+| Measure | Existing 100K run |
+| --- | ---: |
+| Source rows | 100,000 |
+| Accepted rows | 98,000 |
+| Relational rows loaded | 443,644 |
+| End-to-end processing time | 46.50 seconds |
+| Peak Python private memory | 1.350 GiB |
+
+The provisional batch target is **at most 0.75 GiB peak Python private memory** on a comparable 100K run. It is **unverified**, not a forecast or service guarantee. Measure PostgreSQL memory, system available RAM, processing time, and scratch disk usage alongside it. The historical baseline does not prove that every row-level assertion has been rerun at this HEAD.
+
+## Approved architecture and invariants
+
+1. Read the immutable archived CSV with pandas `chunksize=5000`, retaining the existing 69-column header, parsing options, dtypes, and logical `source_row_number` contract. Make the source-row chunk size configurable with a default of 5,000; use separately measured byte/row limits for DQ inserts and PostgreSQL COPY.
+2. Put raw and typed source values, row dispositions, global-rule working data, and bounded evidence into a **disposable, run-owned, disk-backed SQLite workspace** with explicit typed columns. Do not persist an intermediate CSV-to-JSON conversion. The SQLite file is scratch, never authoritative business storage; the immutable archive remains the recovery source.
+3. Compute raw and canonical duplicates, business-key conflicts, master-data mappings, order-level rollups, and grouped IQR against the **whole run** using disk-backed indexes/sorts or bounded cursor passes. Preserve current rule order, null handling, correction values, first-occurrence semantics, and event classifications. Do not substitute per-chunk approximations for global rules.
+4. Pass accepted rows from M4 to M5 through a bounded, replayable iterator plus reconciliation and checkpoint metadata. Do not accumulate accepted chunks, DQ events, quarantines, source-row sets, or twelve mapped tables in Python RAM. Any caller that reconstructs the full dataset violates this plan.
+5. Stream accepted-data and DQ-evidence checkpoint verification using the legacy canonical ordering and **exact byte representation**. Verify archive path, size, and SHA-256, transformation/settings identity, counts, persisted DQ evidence, and reconstructed fingerprints before restart loading.
+6. Map accepted rows incrementally and use bounded psycopg COPY into PostgreSQL transaction-scoped temporary tables. Apply global mapping consistency, deterministic first-source-row deduplication, conflict and FK checks, twelve-table merges, and reconciliation within **one atomic M5 transaction**. Preserve successful-run idempotency and keep partial analytics invisible.
+7. PostgreSQL remains authoritative for cleaned relational data. Keep all existing M6 KPI formulas, analytical views, query/filter contracts, and AI behavior unchanged.
+
+SQLite work files require restricted ownership and permissions, run-ID-specific paths, size monitoring, and identity-checked cleanup after success/rejection. After an interrupted M4 attempt without a completed checkpoint, discard only its verified scratch file and rebuild from the immutable archive. A missing scratch file after a completed checkpoint requires bounded reconstruction, never an unverified shortcut.
+
+## Critical compatibility gates
+
+- **Schema and dtype:** Prove chunked parsing, nullable dtypes, date/timestamp treatment, string normalization, and logical source-row numbering match the current full-read path, including malformed or empty input.
+- **Global DQ:** Resolve raw exact duplicates and canonically identical rows across chunk boundaries; quarantine all surviving conflicting business-key/master rows; retain current missing-value, derived-value, order-rollup, and first-reason behavior. IQR must use complete eligible peer groups, the same interpolation and 50-row minimum, and advisory-only flags.
+- **Checkpoint bytes:** The legacy accepted digest orders canonical columns and sorts accepted rows by `source_row_number`; the legacy DQ digest sorts canonical serialized event/quarantine records. **Do not assume that ordinary source-order streaming produces the legacy hash.** Test ordering, serialization of null/numeric/date/boolean values, duplicate evidence records, and byte-for-byte golden digests before changing checkpoint code.
+- **Old checkpoints:** Existing `transformation_version` includes hashes of M4 logic files and dependency versions. Editing those files changes identity even if output hashes match. Before cutover, define a reviewed v1/v2 policy: finish in-flight v1 `TRANSFORMING` runs with the old implementation, or supply a verified legacy replay path. Do not rewrite old hashes or silently accept a mismatch. New checkpoints must support exact bounded restart reconstruction.
+- **M5:** Verify global source-grain uniqueness, first occurrence for repeated relational keys, master null-to-value enrichment, immutable-fact conflict behavior, FK checks, twelve-table reconciliation, one-transaction visibility, and no duplicate rows on retry.
+- **Scratch safety:** A SQLite file is recoverable scratch rather than a second source of truth. Require path containment, ownership checks, restricted Windows ACLs, cleanup after verified completion, and a clear policy for stale files and insufficient disk space.
+
+## Required workflow and approvals
+
+`INSPECT → REVIEW → IMPLEMENT → VERIFY → COMMIT`
+
+Advance **one stage at a time**. Inspect the exact stage scope and report findings; obtain explicit stage implementation approval after review. Implementation approval does not automatically authorize verification: present the implemented change for review and obtain separate verification approval before running the required tests, including destructive or 100K verification. Verification results do not automatically authorize a commit or the next stage. Review the exact changed-file list and results, then obtain explicit commit approval; do not push unless separately authorized. No implementation stage below has started.
+
+## Milestones
+
+### O1 — Batch architecture design
+
+- **Objective:** Inspect existing M3/M4/M5/M9 contracts and agree on a bounded, globally accurate architecture.
+- **Expected files:** `BATCH_OPTIMIZATION_PLAN.md` only for this planning action; no source, test, migration, or database changes.
+- **Prerequisites:** Expected HEAD and clean working tree; O1 inspection reviewed.
+- **Acceptance criteria:** Baseline, proposed architecture, compatibility gates, staged work, and verification criteria are reviewable. No batch implementation is claimed.
+- **Required tests:** Read-only file scope, `git diff --check`, and Git status; no pipeline or database tests.
+- **Risks:** Design assumptions about pandas/SQLite equivalence remain unproven until focused tests.
+- **Status:** **DESIGN REVIEWED AND APPROVED**; planning-document commit authorized.
+- **Commit hash:** See Git history after the authorized documentation commit.
+
+### O2-A — Reader and SQLite scratch workspace
+
+- **Objective:** Add a configurable 5,000-row reader and bounded run-owned SQLite scratch layer without switching production routing.
+- **Expected files:** `src/supply_chain_analytics/etl/schemas.py`, new `src/supply_chain_analytics/etl/spool.py`, `src/supply_chain_analytics/config/settings.py`, `tests/etl/test_schemas.py`, and new `tests/etl/test_spool.py`. No migration expected.
+- **Prerequisites:** O1 plan reviewed; exact parsing/dtype and scratch ownership contracts approved.
+- **Acceptance criteria:** Logical source rows and typed/raw values match the legacy reader; chunk and buffer limits hold; no complete DataFrame or event collection accumulates; scratch cleanup is ownership-checked.
+- **Required tests:** Header/empty/malformed late row, cross-chunk source numbering, dtype/null/date equivalence, file permissions, crash/stale-file handling, and bounded-memory fixture tests.
+- **Risks:** SQLite type fidelity, scratch disk growth, and Windows file-lock/ACL behavior.
+- **Status:** **NOT STARTED**.
+- **Commit hash:** `PENDING`.
+
+### O2-B — Global batch Data Quality
+
+- **Objective:** Reproduce every M4 DQ decision and correction with disk-backed global passes and bounded Python batches.
+- **Expected files:** `src/supply_chain_analytics/etl/quality.py`, new `src/supply_chain_analytics/etl/batch_quality.py`, `src/supply_chain_analytics/etl/pipeline.py`, `src/supply_chain_analytics/etl/models.py`, `tests/etl/test_quality.py`, and `tests/etl/test_pipeline.py`. No migration expected.
+- **Prerequisites:** O2-A accepted; a legacy small-fixture oracle exists for row, event, quarantine, and correction comparison.
+- **Acceptance criteria:** Exact cross-batch duplicate, key/master, missing-value, derived-value, order-rollup, quarantine-ratio, and full-group IQR results; accepted and rejected identities match; no later full-data materialization.
+- **Required tests:** Boundary-spanning raw/canonical duplicates and conflicts; first occurrence; peer groups of 49/50/51 and larger than one chunk; IQR ties/nulls; exact 10% ratio; multi-event quarantine precedence; randomized differential fixtures.
+- **Risks:** Percentile interpolation, nullable grouping, and rule/event ordering can change classifications.
+- **Status:** **NOT STARTED**.
+- **Commit hash:** `PENDING`.
+
+### O3-A — Checkpoint and restart reconstruction
+
+- **Objective:** Preserve deterministic accepted/DQ fingerprints, atomic M4 evidence persistence, archive verification, and exact bounded restart reconstruction.
+- **Expected files:** `src/supply_chain_analytics/etl/checkpoint.py`, `src/supply_chain_analytics/etl/repository.py`, `src/supply_chain_analytics/etl/pipeline.py`, `src/supply_chain_analytics/orchestration/worker.py`, `tests/etl/test_checkpoint.py`, `tests/integration/test_etl_repository.py`, and `tests/integration/test_orchestration.py`. No checkpoint-table migration expected unless review proves a version field necessary.
+- **Prerequisites:** O2-B accepted; golden legacy hash vectors and explicit v1/v2 checkpoint deployment policy approved.
+- **Acceptance criteria:** Legacy canonical ordering and bytes are demonstrated; new checkpoints reconstruct from the archive within bounded RAM; count/evidence/identity mismatches fail closed; completed M4 evidence is inserted atomically once.
+- **Required tests:** Golden byte/hash comparisons, reordered accepted rows and DQ records, archive mutation, changed settings/logic, missing checkpoint, interrupted M4, post-commit restart, and duplicate-evidence prevention in isolated PostgreSQL.
+- **Risks:** In-flight v1 checkpoints become unreplayable if transformation code changes without the approved version path; cross-store SQLite/PostgreSQL failure handling needs explicit ownership.
+- **Status:** **NOT STARTED**.
+- **Commit hash:** `PENDING`.
+
+### O3-B — PostgreSQL batch loading
+
+- **Objective:** COPY bounded mappings while preserving one atomic twelve-table load and all M5 business contracts.
+- **Expected files:** `src/supply_chain_analytics/loading/mapper.py`, `src/supply_chain_analytics/loading/loader.py`, `src/supply_chain_analytics/loading/repository.py`, `tests/loading/test_mapper.py`, `tests/loading/test_loader.py`, and `tests/integration/test_loading_repository.py`. No permanent staging table or migration expected.
+- **Prerequisites:** O3-A accepted; replayable accepted-row iterator and checkpoint-verified handoff available.
+- **Acceptance criteria:** Global mapping consistency and first-source-row selection match legacy; all 12 tables, FK checks, conflicts, counts, and lineage match; M5 commits all or nothing; same-run retry adds zero rows.
+- **Required tests:** Keys repeated across COPY buffers, source-grain collapse, null-to-value master enrichment, changed immutable facts, FK failures, mid-COPY/merge crash rollback, post-commit restart, and idempotency in isolated PostgreSQL.
+- **Risks:** PostgreSQL temporary storage and sort memory, COPY round trips, transaction duration, and worker-lock loss during a long load.
+- **Status:** **NOT STARTED**.
+- **Commit hash:** `PENDING`.
+
+### O4 — End-to-end cutover, verification, benchmark, and closeout
+
+- **Objective:** Route the real watcher/worker through the bounded path only after all earlier gates pass; compare exact output and measure resources on the 100K workload.
+- **Expected files:** `src/supply_chain_analytics/orchestration/worker.py`, `src/supply_chain_analytics/config/settings.py`, `tests/integration/test_orchestration.py`, `tests/integration/test_kpi_service.py`, `tests/integration/test_m7_dashboard.py`, `B2B_Manufacturing_Supply_Chain_Automation_PRD.md`, `ARCHITECTURE.md`, and `README.md`; adjust this whitelist by review before implementation. M6 KPI formula files and AI files are excluded. No migration expected under the approved SQLite design.
+- **Prerequisites:** O2-A through O3-B accepted; v1 checkpoint deployment gate cleared; isolated PostgreSQL databases and a controlled benchmark environment prepared; separate authorization obtained for 100K/destructive verification.
+- **Acceptance criteria:** Exact comparison criteria below pass; no full-dataset Python accumulation; measured Python peak meets or explicitly misses the unverified 0.75 GiB target; no partial analytics or duplicate evidence after crash/restart; documentation reports actual measured limits.
+- **Required tests:** End-to-end watcher and worker, fault injection at M4/M5 boundaries, all 12 tables, all 20 KPIs, dashboard filtering, same-run replay, isolated 100K differential run, and Python/PostgreSQL/system/disk/time measurements.
+- **Risks:** Performance regression, scratch/database disk pressure, environment-dependent RAM readings, and incomplete coverage of old checkpoints.
+- **Status:** **NOT STARTED**.
+- **Commit hash:** `PENDING`.
+
+## Final exact-output and resource comparison
+
+Use the legacy pipeline as an oracle on small adversarial fixtures first. For the authorized 100K comparison, use **separate isolated PostgreSQL databases** with the same source fixture and equivalent run metadata. Never modify the primary application database. Compare:
+
+1. Accepted, quarantined, removed-duplicate, and rejected source-row identities and reconciliation totals.
+2. Every canonical DQ event (including rule, action, severity, field, before/after values, message, and source row) and every quarantine record/raw payload. Ignore only generated database IDs/timestamps when comparing business evidence.
+3. Accepted-data and DQ-evidence checkpoint hashes where the legacy byte algorithm is retained; otherwise require an explicitly approved equivalence proof and version policy. Compare archive, transformation/settings, and count checks separately.
+4. All seven master and five transactional tables by business keys, values, relationships, and run lineage; all 20 M6 KPI results under the same filters/date ranges; dashboard filter behavior.
+5. Crash/restart at chunk ingestion, before/after M4 evidence commit, during COPY/merge, and before/after M5 commit; verify rollback, recovery, and idempotency.
+6. Peak Python private memory, PostgreSQL backend memory, minimum system available RAM, stage/end-to-end time, and peak SQLite/PostgreSQL temporary disk usage under a documented sampling method. Report measured results and any misses without promising improvement.
+
+The sample issue manifest remains a **test oracle only**, never business input. Do not change KPI formulas, AI behavior, the sample CSV, or generator business logic as part of this optimization.
