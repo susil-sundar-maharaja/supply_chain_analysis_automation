@@ -44,7 +44,7 @@ SQLite work files require restricted ownership and permissions, run-ID-specific 
 
 `INSPECT → REVIEW → IMPLEMENT → VERIFY → COMMIT`
 
-Advance **one stage at a time**. Inspect the exact stage scope and report findings; obtain explicit stage implementation approval after review. Implementation approval does not automatically authorize verification: present the implemented change for review and obtain separate verification approval before running the required tests, including destructive or 100K verification. Verification results do not automatically authorize a commit or the next stage. Review the exact changed-file list and results, then obtain explicit commit approval; do not push unless separately authorized. O2-A and O2-B are complete; O3-A, O3-B, and O4 have not started.
+Advance **one stage at a time**. Inspect the exact stage scope and report findings; obtain explicit stage implementation approval after review. Implementation approval does not automatically authorize verification: present the implemented change for review and obtain separate verification approval before running the required tests, including destructive or 100K verification. Verification results do not automatically authorize a commit or the next stage. Review the exact changed-file list and results, then obtain explicit commit approval; do not push unless separately authorized. O2-A, O2-B, and O3-A are complete; O3-B and O4 have not started.
 
 ## Milestones
 
@@ -87,13 +87,15 @@ Advance **one stage at a time**. Inspect the exact stage scope and report findin
 ### O3-A — Checkpoint and restart reconstruction
 
 - **Objective:** Preserve deterministic accepted/DQ fingerprints, atomic M4 evidence persistence, archive verification, and exact bounded restart reconstruction.
-- **Expected files:** `src/supply_chain_analytics/etl/checkpoint.py`, `src/supply_chain_analytics/etl/repository.py`, `src/supply_chain_analytics/etl/pipeline.py`, `src/supply_chain_analytics/orchestration/worker.py`, `tests/etl/test_checkpoint.py`, `tests/integration/test_etl_repository.py`, and `tests/integration/test_orchestration.py`. No checkpoint-table migration expected unless review proves a version field necessary.
+- **Implemented files:** `src/supply_chain_analytics/database/tables.py`, `src/supply_chain_analytics/etl/batch_checkpoint.py`, `src/supply_chain_analytics/etl/batch_pipeline.py`, `src/supply_chain_analytics/etl/batch_quality.py`, `src/supply_chain_analytics/etl/repository.py`, `src/supply_chain_analytics/etl/spool.py`, `migrations/versions/6b4e0f9d2a31_streaming_checkpoint_mask_order.py`, `tests/etl/test_batch_checkpoint.py`, `tests/etl/test_batch_pipeline.py`, `tests/etl/test_spool.py`, `tests/integration/test_batch_checkpoint_recovery.py`, and `tests/integration/test_etl_repository.py`. Legacy v1 transformation-hashed files, production ETL routing, M5 loading, and M6 KPI logic remain unchanged.
 - **Prerequisites:** O2-B accepted; golden legacy hash vectors and explicit v1/v2 checkpoint deployment policy approved.
 - **Acceptance criteria:** Legacy canonical ordering and bytes are demonstrated; new checkpoints reconstruct from the archive within bounded RAM; count/evidence/identity mismatches fail closed; completed M4 evidence is inserted atomically once.
 - **Required tests:** Golden byte/hash comparisons, reordered accepted rows and DQ records, archive mutation, changed settings/logic, missing checkpoint, interrupted M4, post-commit restart, and duplicate-evidence prevention in isolated PostgreSQL.
-- **Risks:** In-flight v1 checkpoints become unreplayable if transformation code changes without the approved version path; cross-store SQLite/PostgreSQL failure handling needs explicit ownership.
-- **Status:** **NOT STARTED**.
-- **Commit hash:** `PENDING`.
+- **Implemented and verified:** A batch-specific v2 checkpoint streams accepted and DQ fingerprints, persists M4 evidence atomically, and reconstructs from the immutable archive with bounded scratch processing. Scratch schema v4 retains mask-order identity and guarded Windows ACL, ownership, sidecar, reparse-point, and file-identity checks. Legacy v1 checkpoint persistence and recovery remain compatible. Migration `6b4e0f9d2a31` and v2 persistence, rollback, tamper detection, and cross-process recovery were verified only in isolated PostgreSQL; the primary database was not contacted or migrated.
+- **Verification:** Focused Windows ACL tests: **14 passed, 1 skipped**; the separate opt-in real-ACL cross-process reopen test passed. Hash seeds 11 and 79 produced identical accepted and DQ checkpoint hashes, accepted rows, and ordered events; recovery added no duplicate PostgreSQL evidence. The tiny two-row probe reduced PowerShell launches from **110 to 1** and processing time from **32.96 seconds to 1.025 seconds** with real ACL checks enabled. The native symlink test was skipped because Windows symlink creation was unavailable; deterministic reparse-point rejection passed.
+- **Remaining limitations:** The full 5,001-row test-file run was interrupted before completion; its required focused security subset passed separately. End-to-end 100K RAM reduction remains unmeasured and requires O4 verification. The O3-A migration has not been applied to the primary database. The separate PRD-versus-production quarantine-denominator business-rule decision remains open before customer deployment. O3-B and O4 remain **NOT STARTED**.
+- **Status:** **VERIFIED / COMPLETED**.
+- **Commit:** See Git history for the O3-A closeout commit.
 
 ### O3-B — PostgreSQL batch loading
 

@@ -111,6 +111,20 @@ class BatchQualityResult:
                 for (payload,) in rows:
                     yield _decode_event(payload)
 
+    def iter_event_evidence(self) -> Iterator[tuple[DQEvent, int | None]]:
+        """Generation order plus the final quarantine relationship for v1 hashing."""
+        with self.workspace.dq_session() as db:
+            cursor = db.execute(
+                "SELECT e.payload, CASE WHEN s.disposition = 'QUARANTINED' "
+                "THEN s.source_row_number ELSE NULL END "
+                "FROM dq_events AS e INDEXED BY dq_event_order "
+                "LEFT JOIN dq_state AS s ON s.source_row_number = e.source_row_number "
+                "ORDER BY e.phase, e.rule, e.source_row_number, e.event_id"
+            )
+            while rows := cursor.fetchmany(_PAGE):
+                for payload, quarantine_source_row in rows:
+                    yield _decode_event(payload), quarantine_source_row
+
     def iter_quarantines(self) -> Iterator[QuarantineRecord]:
         with self.workspace.dq_session() as db:
             cursor = db.execute(

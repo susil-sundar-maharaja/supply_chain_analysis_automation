@@ -6,7 +6,10 @@ This module has no production caller. The archived CSV remains the recovery sour
 from __future__ import annotations
 
 import ctypes
+from ctypes import wintypes
 from contextlib import contextmanager
+from functools import lru_cache
+import json
 import os
 from pathlib import Path
 import shutil
@@ -32,7 +35,8 @@ from supply_chain_analytics.etl.schemas import (
 
 
 DEFAULT_CHUNK_ROWS = 5_000
-_SCHEMA_VERSION = 3
+MAX_V2_RECORD_BYTES = 64 * 1024
+_SCHEMA_VERSION = 4
 _MIN_FREE_BYTES = 512 * 1024 * 1024
 _SIDECARS = ("-journal", "-wal", "-shm")
 _MASK_COLUMNS = INTEGER_COLUMNS | NUMERIC_COLUMNS | BOOLEAN_COLUMNS | DATE_COLUMNS | TIMESTAMP_COLUMNS
@@ -72,6 +76,87 @@ def iter_raw_csv(path: Path, *, chunksize: int = DEFAULT_CHUNK_ROWS) -> Iterator
         raise ETLBatchError("CSV_PARSE_FAILED", "CSV body could not be parsed") from exc
     if next_source_row == 2:
         raise ETLBatchError("CSV_ZERO_BUSINESS_ROWS", "CSV contains no business rows")
+
+
+def validate_v2_csv_record_bytes(
+    path: Path, *, max_record_bytes: int = MAX_V2_RECORD_BYTES,
+) -> None:
+    """Bound logical CSV records before the v2 Pandas reader materializes them.
+
+    Counts encoded bytes, including a record's CR, LF, or CRLF terminator. The
+    state machine follows the reader's default comma, quote and doubled-quote
+    rules; quoted newlines do not end a record. Only fixed-size binary reads are
+    used, and no record contents are retained.
+    """
+    if (
+        isinstance(max_record_bytes, bool)
+        or not isinstance(max_record_bytes, int)
+        or not 0 < max_record_bytes <= MAX_V2_RECORD_BYTES
+    ):
+        raise ValueError("v2 logical-record limit must be between 1 and 65536 bytes")
+
+    record_number = 1
+    record_bytes = 0
+    in_quotes = False
+    quote_pending = False
+    field_start = True
+    pending_cr = False
+
+    def add_byte() -> None:
+        nonlocal record_bytes
+        record_bytes += 1
+        if record_bytes > max_record_bytes:
+            raise ETLTechnicalError(
+                "CSV_RECORD_TOO_LARGE",
+                f"CSV logical record {record_number} exceeds the configured "
+                f"{max_record_bytes}-byte v2 limit; review the source before retrying",
+            )
+
+    def finish_record() -> None:
+        nonlocal record_number, record_bytes, field_start
+        record_number += 1
+        record_bytes = 0
+        field_start = True
+
+    try:
+        with path.open("rb") as source:
+            while block := source.read(64 * 1024):
+                for byte in block:
+                    if pending_cr:
+                        if byte == 10:
+                            add_byte()
+                            finish_record()
+                            pending_cr = False
+                            continue
+                        finish_record()
+                        pending_cr = False
+                    add_byte()
+                    if in_quotes:
+                        if quote_pending:
+                            if byte == 34:
+                                quote_pending = False
+                                continue
+                            in_quotes = False
+                            quote_pending = False
+                        else:
+                            if byte == 34:
+                                quote_pending = True
+                            continue
+                    if byte == 34 and field_start:
+                        in_quotes = True
+                        field_start = False
+                    elif byte == 44:
+                        field_start = True
+                    elif byte == 13:
+                        pending_cr = True
+                    elif byte == 10:
+                        finish_record()
+                    else:
+                        field_start = False
+    except OSError as exc:
+        raise ETLTechnicalError(
+            "CSV_PREFLIGHT_FAILED", "Archived CSV could not be read for v2 size validation"
+        ) from exc
 
 
 def _safe_component(path: Path) -> None:
@@ -125,12 +210,18 @@ def _require_free(path: Path, minimum: int) -> None:
 
 _ACL_SCRIPT = r"""
 $ErrorActionPreference = 'Stop'
-$target = $env:SCA_SCRATCH_ACL_TARGET
-$action = $env:SCA_SCRATCH_ACL_ACTION
+$checks = ConvertFrom-Json -InputObject $env:SCA_SCRATCH_ACL_CHECKS
+if ($checks.Count -eq 0) { throw 'Scratch ACL checks are missing' }
 $user = [Security.Principal.WindowsIdentity]::GetCurrent().User
 $system = [Security.Principal.SecurityIdentifier]::new('S-1-5-18')
 $admins = [Security.Principal.SecurityIdentifier]::new('S-1-5-32-544')
 $allowed = @($user.Value, $system.Value, $admins.Value)
+foreach ($check in $checks) {
+$target = [string]$check.path
+$action = [string]$check.action
+if (-not $target -or $action -notin @('verify', 'parent', 'secure')) {
+    throw 'Scratch ACL check is invalid'
+}
 $attributes = [IO.File]::GetAttributes($target)
 if ($attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) { throw 'Reparse point refused' }
 $isDirectory = $attributes.HasFlag([IO.FileAttributes]::Directory)
@@ -189,35 +280,247 @@ foreach ($rule in $rules) {
     }
 }
 if (-not $userFull) { throw 'Application user lacks full scratch access' }
+}
 """
 
 
-def _acl(path: Path, *, secure: bool = False, parent: bool = False) -> None:
-    """Use Windows .NET ACL APIs and fail closed if they cannot be verified."""
-    if os.name != "nt":
-        raise ETLTechnicalError("SCRATCH_ACL_UNAVAILABLE", "Windows ACLs are required")
-    _safe_component(path)
+@lru_cache(maxsize=1)
+def _windows_acl_api():
+    """Bind Win32 entry points once; no security decision is cached."""
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    security = ctypes.WinDLL("advapi32", use_last_error=True)
+
+    def bind(library, name, arguments, result):
+        function = getattr(library, name)
+        function.argtypes = arguments
+        function.restype = result
+        return function
+
+    pointer = ctypes.c_void_p
+    dword = wintypes.DWORD
+    bind(kernel, "CreateFileW", (wintypes.LPCWSTR, dword, dword, pointer,
+                                 dword, dword, pointer), pointer)
+    bind(kernel, "CloseHandle", (pointer,), wintypes.BOOL)
+    bind(kernel, "GetFileInformationByHandle", (pointer, pointer), wintypes.BOOL)
+    bind(kernel, "GetCurrentProcess", (), pointer)
+    bind(kernel, "LocalFree", (pointer,), pointer)
+    bind(security, "OpenProcessToken", (pointer, dword, ctypes.POINTER(pointer)), wintypes.BOOL)
+    bind(security, "GetTokenInformation", (pointer, dword, pointer, dword,
+                                            ctypes.POINTER(dword)), wintypes.BOOL)
+    bind(security, "ConvertSidToStringSidW", (pointer, ctypes.POINTER(pointer)), wintypes.BOOL)
+    bind(security, "IsValidSid", (pointer,), wintypes.BOOL)
+    bind(security, "GetLengthSid", (pointer,), dword)
+    bind(security, "GetSecurityInfo", (pointer, dword, dword,
+                                      ctypes.POINTER(pointer), ctypes.POINTER(pointer),
+                                      ctypes.POINTER(pointer), ctypes.POINTER(pointer),
+                                      ctypes.POINTER(pointer)), dword)
+    bind(security, "GetSecurityDescriptorControl", (pointer, ctypes.POINTER(wintypes.WORD),
+                                                     ctypes.POINTER(dword)), wintypes.BOOL)
+    bind(security, "GetSecurityDescriptorDacl", (pointer, ctypes.POINTER(wintypes.BOOL),
+                                                  ctypes.POINTER(pointer),
+                                                  ctypes.POINTER(wintypes.BOOL)), wintypes.BOOL)
+    bind(security, "GetAclInformation", (pointer, pointer, dword, dword), wintypes.BOOL)
+    bind(security, "IsValidAcl", (pointer,), wintypes.BOOL)
+    bind(security, "GetAce", (pointer, dword, ctypes.POINTER(pointer)), wintypes.BOOL)
+    return kernel, security
+
+
+def _win32_error(message: str) -> ETLTechnicalError:
+    return ETLTechnicalError("SCRATCH_ACL_UNAVAILABLE", message)
+
+
+def _win32_sid(sid: int, kernel, security) -> str:
+    if not sid or not security.IsValidSid(sid):
+        raise _win32_error("Windows security identifier could not be verified")
+    string = ctypes.c_void_p()
+    if not security.ConvertSidToStringSidW(sid, ctypes.byref(string)) or not string.value:
+        raise _win32_error("Windows security identifier could not be read")
+    try:
+        return ctypes.wstring_at(string.value)
+    finally:
+        kernel.LocalFree(string)
+
+
+def _win32_user_sid(kernel, security) -> str:
+    class SidAndAttributes(ctypes.Structure):
+        _fields_ = (("sid", ctypes.c_void_p), ("attributes", wintypes.DWORD))
+
+    token = ctypes.c_void_p()
+    # The previous PowerShell child ran with the process primary token.
+    if not security.OpenProcessToken(kernel.GetCurrentProcess(), 0x0008, ctypes.byref(token)):
+        raise _win32_error("Windows process identity could not be read")
+    try:
+        size = wintypes.DWORD()
+        security.GetTokenInformation(token, 1, None, 0, ctypes.byref(size))
+        if size.value < ctypes.sizeof(SidAndAttributes) or size.value > 64 * 1024:
+            raise _win32_error("Windows process identity has an invalid size")
+        buffer = ctypes.create_string_buffer(size.value)
+        if not security.GetTokenInformation(token, 1, buffer, size.value, ctypes.byref(size)):
+            raise _win32_error("Windows process identity could not be read")
+        sid = ctypes.cast(buffer, ctypes.POINTER(SidAndAttributes)).contents.sid
+        return _win32_sid(sid, kernel, security)
+    finally:
+        kernel.CloseHandle(token)
+
+
+def _verify_acl_handle(target: Path, action: str) -> None:
+    """Read the owner and DACL from one non-following NTFS handle."""
+    class FileTime(ctypes.Structure):
+        _fields_ = (("low", wintypes.DWORD), ("high", wintypes.DWORD))
+
+    class FileInformation(ctypes.Structure):
+        _fields_ = (("attributes", wintypes.DWORD), ("created", FileTime),
+                    ("accessed", FileTime), ("written", FileTime),
+                    ("volume", wintypes.DWORD), ("size_high", wintypes.DWORD),
+                    ("size_low", wintypes.DWORD), ("links", wintypes.DWORD),
+                    ("index_high", wintypes.DWORD), ("index_low", wintypes.DWORD))
+
+    class AclInformation(ctypes.Structure):
+        _fields_ = (("ace_count", wintypes.DWORD), ("bytes_used", wintypes.DWORD),
+                    ("bytes_free", wintypes.DWORD))
+
+    try:
+        kernel, security = _windows_acl_api()
+        user = _win32_user_sid(kernel, security)
+        allowed = {user, "S-1-5-18", "S-1-5-32-544"}
+        flags = 0x02000000 | 0x00200000  # BACKUP_SEMANTICS | OPEN_REPARSE_POINT
+        handle = kernel.CreateFileW(str(target), 0x00020000, 0x7, None, 3, flags, None)
+        if handle == ctypes.c_void_p(-1).value or not handle:
+            raise _win32_error("Scratch Windows handle could not be opened")
+        try:
+            info = FileInformation()
+            if not kernel.GetFileInformationByHandle(handle, ctypes.byref(info)):
+                raise _win32_error("Scratch file identity could not be read")
+            if info.attributes & 0x400:
+                raise ETLTechnicalError("SCRATCH_PATH_INVALID", "Scratch path contains a reparse point")
+            is_directory = bool(info.attributes & 0x10)
+            owner = ctypes.c_void_p()
+            dacl = ctypes.c_void_p()
+            descriptor = ctypes.c_void_p()
+            error = security.GetSecurityInfo(handle, 1, 0x5, ctypes.byref(owner), None,
+                                             ctypes.byref(dacl), None, ctypes.byref(descriptor))
+            if error or not descriptor.value:
+                raise _win32_error("Scratch Windows security descriptor could not be read")
+            try:
+                owner_sid = _win32_sid(owner.value, kernel, security)
+                if action == "parent":
+                    if owner_sid not in allowed:
+                        raise ETLTechnicalError("SCRATCH_ACL_UNSAFE", "Scratch parent owner is unsafe")
+                elif owner_sid != user:
+                    raise ETLTechnicalError("SCRATCH_ACL_UNSAFE", "Scratch owner is unsafe")
+
+                control = wintypes.WORD()
+                revision = wintypes.DWORD()
+                if not security.GetSecurityDescriptorControl(
+                    descriptor, ctypes.byref(control), ctypes.byref(revision)
+                ):
+                    raise _win32_error("Scratch ACL inheritance could not be read")
+                if action != "parent" and is_directory and not (control.value & 0x1000):
+                    raise ETLTechnicalError("SCRATCH_ACL_UNSAFE", "Scratch directory inherits permissions")
+                present = wintypes.BOOL()
+                defaulted = wintypes.BOOL()
+                checked_dacl = ctypes.c_void_p()
+                if not security.GetSecurityDescriptorDacl(
+                    descriptor, ctypes.byref(present), ctypes.byref(checked_dacl),
+                    ctypes.byref(defaulted)
+                ):
+                    raise _win32_error("Scratch DACL could not be read")
+                if not present.value or not checked_dacl.value or checked_dacl.value != dacl.value:
+                    raise ETLTechnicalError("SCRATCH_ACL_UNSAFE", "Scratch DACL is absent or null")
+                if not security.IsValidAcl(dacl):
+                    raise ETLTechnicalError("SCRATCH_ACL_UNSAFE", "Scratch DACL is malformed")
+                acl_info = AclInformation()
+                if not security.GetAclInformation(dacl, ctypes.byref(acl_info),
+                                                   ctypes.sizeof(acl_info), 2):
+                    raise _win32_error("Scratch DACL entries could not be read")
+                user_full = False
+                for index in range(acl_info.ace_count):
+                    ace = ctypes.c_void_p()
+                    if not security.GetAce(dacl, index, ctypes.byref(ace)) or not ace.value:
+                        raise _win32_error("Scratch DACL entry could not be read")
+                    ace_type = ctypes.c_ubyte.from_address(ace.value).value
+                    ace_size = ctypes.c_uint16.from_address(ace.value + 2).value
+                    if ace_type != 0 or ace_size < 12:
+                        raise ETLTechnicalError("SCRATCH_ACL_UNSAFE", "Scratch DACL has an unsupported entry")
+                    rights = ctypes.c_uint32.from_address(ace.value + 4).value
+                    ace_sid = ace.value + 8
+                    if not security.IsValidSid(ace_sid) or security.GetLengthSid(ace_sid) > ace_size - 8:
+                        raise ETLTechnicalError("SCRATCH_ACL_UNSAFE", "Scratch DACL has an invalid principal")
+                    principal = _win32_sid(ace_sid, kernel, security)
+                    if principal not in allowed and (
+                        action != "parent" or rights & ~0x00100020
+                    ):
+                        raise ETLTechnicalError("SCRATCH_ACL_UNSAFE", "Scratch DACL has an unexpected principal")
+                    if principal == user and rights & 0x001F01FF == 0x001F01FF:
+                        user_full = True
+                if not user_full:
+                    raise ETLTechnicalError("SCRATCH_ACL_UNSAFE", "Application user lacks full scratch access")
+                reopened = kernel.CreateFileW(str(target), 0x00020000, 0x7, None, 3,
+                                              flags, None)
+                if reopened == ctypes.c_void_p(-1).value or not reopened:
+                    raise _win32_error("Scratch path identity could not be rechecked")
+                try:
+                    after = FileInformation()
+                    if not kernel.GetFileInformationByHandle(reopened, ctypes.byref(after)):
+                        raise _win32_error("Scratch path identity could not be read")
+                finally:
+                    kernel.CloseHandle(reopened)
+                identity = lambda item: (item.volume, item.index_high, item.index_low)
+                if identity(info) != identity(after) or after.attributes & 0x400:
+                    raise ETLTechnicalError("SCRATCH_IDENTITY_MISMATCH", "Scratch file changed during ACL check")
+            finally:
+                kernel.LocalFree(descriptor)
+        finally:
+            kernel.CloseHandle(handle)
+    except ETLTechnicalError:
+        raise
+    except (AttributeError, OSError, ValueError, ctypes.ArgumentError) as exc:
+        raise _win32_error("Windows ACL verification failed") from exc
+
+
+def _secure_new_directory(target: Path) -> None:
+    """PowerShell is retained only for applying a new protected directory DACL."""
     environment = os.environ.copy()
-    environment["SCA_SCRATCH_ACL_TARGET"] = str(path)
-    environment["SCA_SCRATCH_ACL_ACTION"] = "secure" if secure else ("parent" if parent else "verify")
+    environment["SCA_SCRATCH_ACL_CHECKS"] = json.dumps(
+        [{"path": str(target), "action": "secure"}], separators=(",", ":"),
+    )
     windows_root = Path(os.environ.get("SystemRoot", r"C:\Windows"))
     powershell = windows_root / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
     _safe_component(powershell)
     if not powershell.is_file():
-        raise ETLTechnicalError("SCRATCH_ACL_UNAVAILABLE", "Windows ACL tool is unavailable")
+        raise _win32_error("Windows ACL tool is unavailable")
     try:
         result = subprocess.run(
             [str(powershell), "-NoProfile", "-NonInteractive", "-Command", _ACL_SCRIPT],
-            env=environment,
-            capture_output=True,
-            text=True,
-            timeout=30,
-            check=False,
+            env=environment, capture_output=True, text=True, timeout=30, check=False,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
-        raise ETLTechnicalError("SCRATCH_ACL_UNAVAILABLE", "Windows ACL verification failed") from exc
+        raise _win32_error("Windows ACL protection failed") from exc
     if result.returncode:
         raise ETLTechnicalError("SCRATCH_ACL_UNSAFE", "Scratch ownership or ACL is unsafe")
+
+
+def _acl(
+    path: Path | tuple[tuple[Path, str], ...], *,
+    secure: bool = False, parent: bool = False,
+) -> None:
+    """Verify every trust boundary in-process; secure only new directories."""
+    if os.name != "nt":
+        raise ETLTechnicalError("SCRATCH_ACL_UNAVAILABLE", "Windows ACLs are required")
+    if isinstance(path, Path):
+        checks = ((path, "secure" if secure else ("parent" if parent else "verify")),)
+    else:
+        if secure or parent:
+            raise ValueError("Batch ACL checks supply their own actions")
+        checks = path
+    if not checks or any(action not in {"verify", "parent", "secure"} for _, action in checks):
+        raise ETLTechnicalError("SCRATCH_ACL_UNAVAILABLE", "Scratch ACL checks are invalid")
+    for target, _ in checks:
+        _safe_component(target)
+    for target, action in checks:
+        if action == "secure":
+            _secure_new_directory(target)
+        _verify_acl_handle(target, "verify" if action == "secure" else action)
 
 
 def _prepare_root(root: Path) -> Path:
@@ -289,10 +592,11 @@ def _typed_scalar(column: str, value: object) -> object:
     return str(value)
 
 
-def _verify_workspace_files(path: Path) -> None:
-    """Check every run-directory entry before SQLite can inspect its sidecars."""
+def _workspace_entries(path: Path) -> tuple[Path, ...]:
+    """Reject foreign entries before any SQLite access or batched ACL check."""
     allowed = {path.name, *(path.name + suffix for suffix in _SIDECARS)}
     found_database = False
+    entries: list[Path] = []
     try:
         for entry in path.parent.iterdir():
             if entry.name not in allowed:
@@ -300,12 +604,44 @@ def _verify_workspace_files(path: Path) -> None:
             _safe_component(entry)
             if not entry.is_file():
                 raise ETLTechnicalError("SCRATCH_PATH_INVALID", "Scratch entry is not a regular file")
-            _acl(entry)
+            entries.append(entry)
             found_database |= entry == path
     except OSError as exc:
         raise ETLTechnicalError("SCRATCH_PATH_INVALID", "Scratch directory cannot be inspected") from exc
     if not found_database:
         raise ETLTechnicalError("SCRATCH_PATH_INVALID", "Scratch database is missing")
+    return tuple(sorted(entries, key=lambda entry: entry.name))
+
+
+def _verify_workspace_files(path: Path) -> None:
+    """Check every run-directory entry before SQLite can inspect its sidecars."""
+    _acl(tuple((entry, "verify") for entry in _workspace_entries(path)))
+
+
+def _security_snapshot(path: Path) -> tuple[tuple[str, int, int], ...]:
+    targets = (path.parent.parent.parent, path.parent.parent, path.parent, *_workspace_entries(path))
+    snapshot: list[tuple[str, int, int]] = []
+    try:
+        for target in targets:
+            identity = target.stat()
+            snapshot.append((str(target), identity.st_dev, identity.st_ino))
+    except OSError as exc:
+        raise ETLTechnicalError("SCRATCH_IDENTITY_MISMATCH", "Scratch path identity is unavailable") from exc
+    return tuple(snapshot)
+
+
+def _verify_security_tree(path: Path) -> tuple[int, int]:
+    """Verify the whole path and entries in one process, rejecting substitutions."""
+    _safe_component(path)
+    _verify_ntfs(path)
+    before = _security_snapshot(path)
+    _acl(tuple(
+        (Path(name), "parent" if index == 0 else "verify")
+        for index, (name, _, _) in enumerate(before)
+    ))
+    if _security_snapshot(path) != before:
+        raise ETLTechnicalError("SCRATCH_IDENTITY_MISMATCH", "Scratch path changed during verification")
+    return next((device, inode) for name, device, inode in before if name == str(path))
 
 
 class ScratchWorkspace:
@@ -378,6 +714,11 @@ class ScratchWorkspace:
                 "correction_count INTEGER, outlier_count INTEGER, batch_status TEXT);"
                 "CREATE TABLE dq_mask_order (ordinal INTEGER PRIMARY KEY, "
                 "column_name TEXT NOT NULL UNIQUE);"
+                "CREATE TABLE checkpoint_evidence (sequence_id INTEGER PRIMARY KEY, "
+                "record_kind TEXT NOT NULL CHECK (record_kind IN ('event', 'quarantine')), "
+                "canonical_bytes BLOB NOT NULL);"
+                "CREATE INDEX checkpoint_evidence_order ON checkpoint_evidence "
+                "(record_kind, canonical_bytes, sequence_id);"
                 "CREATE TABLE dq_state (source_row_number INTEGER PRIMARY KEY "
                 "REFERENCES raw_rows(source_row_number), disposition TEXT NOT NULL "
                 "DEFAULT 'ACTIVE', reason_code TEXT, reason_message TEXT);"
@@ -449,10 +790,7 @@ class ScratchWorkspace:
             raise ETLTechnicalError("SCRATCH_PATH_INVALID", "Scratch file is outside its run directory")
         if not path.parent.name.startswith(f"{run_id}-"):
             raise ETLTechnicalError("SCRATCH_IDENTITY_MISMATCH", "Scratch run identity differs")
-        _acl(root.parent, parent=True)
-        for target in (root, path.parent):
-            _acl(target)
-        _verify_workspace_files(path)
+        verified_identity = _verify_security_tree(path)
         try:
             connection = sqlite3.connect(path.as_uri() + "?mode=rw", uri=True, isolation_level=None)
             connection.execute("PRAGMA cache_size=-2048")
@@ -462,6 +800,8 @@ class ScratchWorkspace:
                 raise ETLTechnicalError("SCRATCH_TEMP_UNSAFE", "SQLite memory temp store is unavailable")
             connection.execute("PRAGMA foreign_keys=ON")
             workspace = cls(path, connection, chunk_rows)
+            if workspace._file_identity != verified_identity:
+                raise ETLTechnicalError("SCRATCH_IDENTITY_MISMATCH", "Scratch file changed before reopening")
             if connection.execute("PRAGMA journal_mode").fetchone()[0].lower() != "delete":
                 raise ETLTechnicalError("SCRATCH_JOURNAL_UNSAFE", "Scratch journal mode changed")
             if connection.execute("PRAGMA quick_check").fetchone()[0] != "ok":
@@ -486,6 +826,12 @@ class ScratchWorkspace:
                 raise ETLTechnicalError("SCRATCH_IDENTITY_MISMATCH", "DQ work row count differs")
             if metadata[0][6] != connection.execute("SELECT COUNT(*) FROM dq_state").fetchone()[0]:
                 raise ETLTechnicalError("SCRATCH_IDENTITY_MISMATCH", "DQ disposition row count differs")
+            if metadata[0][5] == "COMPLETE":
+                from supply_chain_analytics.etl.batch_checkpoint import validate_mask_order
+                try:
+                    validate_mask_order(workspace.mask_order())
+                except ValueError as exc:
+                    raise ETLTechnicalError("SCRATCH_IDENTITY_MISMATCH", "Scratch mask order is invalid") from exc
             workspace._verify_files()
             return workspace
         except (sqlite3.Error, ETLTechnicalError) as exc:
@@ -608,12 +954,44 @@ class ScratchWorkspace:
         self._verify_files()
         return int(self._connection.execute("SELECT row_count FROM workspace_meta").fetchone()[0])
 
-    def finish(self) -> None:
+    def set_mask_order(self, order: tuple[str, ...]) -> None:
+        """Pin the complete run order, including an empty structural rejection."""
+        from supply_chain_analytics.etl.batch_checkpoint import validate_mask_order
+
+        order = validate_mask_order(order)
+        if self._closed or self.state != "INCOMPLETE":
+            raise ValueError("Mask order requires an incomplete workspace")
+        _require_free(self.path.parent, _MIN_FREE_BYTES)
+        try:
+            self._connection.execute("BEGIN IMMEDIATE")
+            saved = self.mask_order()
+            if saved and saved != order:
+                raise ValueError("Invalid-mask order conflicts with saved metadata")
+            if not saved:
+                self._connection.executemany(
+                    "INSERT INTO dq_mask_order VALUES (?, ?)",
+                    ((ordinal, column) for ordinal, column in enumerate(order)),
+                )
+            self._connection.commit()
+        except Exception:
+            self._connection.rollback()
+            raise
+        self._verify_files()
+
+    def mask_order(self) -> tuple[str, ...]:
+        self._verify_files()
+        return tuple(row[0] for row in self._connection.execute(
+            "SELECT column_name FROM dq_mask_order ORDER BY ordinal"
+        ))
+
+    def finish(self, *, allow_empty: bool = False) -> None:
         if self._closed:
             raise ValueError("An empty or closed workspace cannot be completed")
         self._verify_files()
-        if self.row_count == 0:
+        if self.row_count == 0 and not allow_empty:
             raise ValueError("An empty or closed workspace cannot be completed")
+        from supply_chain_analytics.etl.batch_checkpoint import validate_mask_order
+        validate_mask_order(self.mask_order())
         try:
             self._connection.execute("BEGIN IMMEDIATE")
             if self.state != "INCOMPLETE":
@@ -636,9 +1014,10 @@ class ScratchWorkspace:
         limit = self.chunk_rows if read_rows is None else read_rows
         if self._closed or isinstance(limit, bool) or not isinstance(limit, int) or not 0 < limit <= self.chunk_rows:
             raise ValueError("read_rows must be positive and at most chunk_rows")
-        self._verify_files()
         last = 1
         while True:
+            # The first loop check is the same entry boundary as the removed
+            # pre-loop check; later iterations still verify every chunk.
             self._verify_files()
             next_source_row = last + 1
             mask_layout = self._connection.execute(
@@ -788,15 +1167,68 @@ class ScratchWorkspace:
         finally:
             self._verify_files()
 
+    def stage_checkpoint_bytes(self, kind: str, rows: Iterator[bytes]) -> int:
+        """Append canonical records in small transactions; never sort in RAM."""
+        from supply_chain_analytics.etl.batch_checkpoint import MAX_CANONICAL_RECORD_BYTES
+
+        if kind not in {"event", "quarantine"}:
+            raise ValueError("Unknown checkpoint evidence kind")
+        count = 0
+        page: list[tuple[str, bytes]] = []
+        size = 0
+
+        def flush() -> None:
+            nonlocal count, size
+            if not page:
+                return
+            with self.dq_session(write=True) as db:
+                db.executemany(
+                    "INSERT INTO checkpoint_evidence (record_kind, canonical_bytes) VALUES (?, ?)",
+                    page,
+                )
+            count += len(page)
+            page.clear()
+            size = 0
+
+        with self.dq_session() as db:
+            existing = db.execute(
+                "SELECT 1 FROM checkpoint_evidence WHERE record_kind = ? LIMIT 1", (kind,)
+            ).fetchone()
+        if existing:
+            raise ETLTechnicalError("CHECKPOINT_EVIDENCE_CONFLICT", "Canonical evidence was already staged")
+        for row in rows:
+            if not isinstance(row, bytes):
+                raise TypeError("Canonical evidence must be bytes")
+            if len(row) > MAX_CANONICAL_RECORD_BYTES:
+                raise ETLTechnicalError(
+                    "CHECKPOINT_RECORD_TOO_LARGE",
+                    "V2 checkpoint record exceeds the safe serialization limit",
+                )
+            if page and (len(page) == 256 or size + len(row) > 1024 * 1024):
+                flush()
+            page.append((kind, row))
+            size += len(row)
+            if size >= 1024 * 1024:
+                flush()
+        flush()
+        return count
+
+    def iter_checkpoint_bytes(self, kind: str) -> Iterator[bytes]:
+        """The covering BLOB index gives Python-compatible lexicographic order."""
+        if kind not in {"event", "quarantine"}:
+            raise ValueError("Unknown checkpoint evidence kind")
+        with self.dq_session() as db:
+            cursor = db.execute(
+                "SELECT canonical_bytes FROM checkpoint_evidence INDEXED BY checkpoint_evidence_order "
+                "WHERE record_kind = ? ORDER BY record_kind, canonical_bytes, sequence_id",
+                (kind,),
+            )
+            while page := cursor.fetchmany(256):
+                for (value,) in page:
+                    yield bytes(value)
+
     def _verify_files(self) -> None:
-        _safe_component(self.path)
-        _verify_ntfs(self.path)
-        _acl(self.path.parent.parent.parent, parent=True)
-        _acl(self.path.parent.parent)
-        _acl(self.path.parent)
-        _verify_workspace_files(self.path)
-        identity = self.path.stat()
-        if (identity.st_dev, identity.st_ino) != self._file_identity:
+        if _verify_security_tree(self.path) != self._file_identity:
             raise ETLTechnicalError("SCRATCH_IDENTITY_MISMATCH", "Scratch file changed")
 
     def close(self) -> None:

@@ -18,13 +18,28 @@ from sqlalchemy import (
     UniqueConstraint,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB, TIMESTAMP, UUID
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, TIMESTAMP, UUID
 
 from supply_chain_analytics.database.metadata import metadata
 
 
 OPS_SCHEMA = "ops"
 ANALYTICS_SCHEMA = "analytics"
+_V2_MASK_COLUMNS = (
+    "ordered_quantity", "supplier_lead_time_days", "planned_production_qty",
+    "actual_production_qty", "defective_quantity", "downtime_minutes",
+    "opening_stock", "received_quantity", "available_stock", "dispatched_quantity",
+    "closing_stock", "reorder_level", "shipped_quantity", "delivered_quantity",
+    "damaged_quantity", "delivery_delay_days", "unit_price", "order_value",
+    "unit_weight_kg", "total_weight_kg", "supplier_rating", "vehicle_capacity_kg",
+    "distance_km", "freight_cost", "freight_cost_per_kg", "transit_time_hours",
+    "turnaround_time_hours", "vehicle_utilization_pct", "damage_pct", "stockout_flag",
+    "on_time_flag", "in_full_flag", "otif_flag", "order_date", "planned_start_date",
+    "actual_start_date", "planned_completion_date", "actual_completion_date",
+    "pickup_date", "promised_delivery_date", "actual_delivery_date",
+    "pickup_timestamp", "delivered_timestamp",
+)
+_V2_MASK_ARRAY = "ARRAY[" + ",".join("'" + column + "'" for column in _V2_MASK_COLUMNS) + "]::text[]"
 
 
 def _run_fk(column_name: str, *, nullable: bool = False) -> Column:
@@ -150,6 +165,7 @@ etl_checkpoints = Table(
     Column("accepted_sha256", Text, nullable=False),
     Column("dq_sha256", Text, nullable=False),
     Column("transformation_version", Text, nullable=False),
+    Column("invalid_mask_order", ARRAY(Text)),
     Column("settings_sha256", Text, nullable=False),
     Column("batch_status", Text, nullable=False),
     Column("source_row_count", BigInteger, nullable=False),
@@ -162,6 +178,17 @@ etl_checkpoints = Table(
     CheckConstraint("dq_sha256 ~ '^[0-9a-f]{64}$'", name="dq_sha256_format"),
     CheckConstraint("settings_sha256 ~ '^[0-9a-f]{64}$'", name="settings_sha256_format"),
     CheckConstraint("length(btrim(transformation_version)) > 0", name="transformation_version_nonblank"),
+    CheckConstraint(
+        "(invalid_mask_order IS NULL AND transformation_version NOT LIKE 'm4-v2:%') "
+        "OR (invalid_mask_order IS NOT NULL "
+        "AND transformation_version ~ '^m4-v2:[0-9a-f]{64}:[0-9a-f]{64}$' "
+        "AND array_ndims(invalid_mask_order) = 1 "
+        "AND array_lower(invalid_mask_order, 1) = 1 "
+        "AND cardinality(invalid_mask_order) = 43 "
+        "AND array_position(invalid_mask_order, NULL) IS NULL "
+        f"AND invalid_mask_order @> {_V2_MASK_ARRAY})",
+        name="v2_mask_order",
+    ),
     CheckConstraint("batch_status IN ('READY_FOR_LOADING', 'REJECTED')", name="batch_status_valid"),
     CheckConstraint("source_row_count >= 0 AND accepted_row_count >= 0 AND quarantined_row_count >= 0 AND duplicate_row_count >= 0 AND dq_event_count >= 0", name="counts_nonnegative"),
     schema=OPS_SCHEMA,
@@ -695,6 +722,7 @@ Index(
     postgresql_where=ingestion_runs.c.failure_code.is_not(None),
 )
 Index("ix_quarantined_records_ingestion_run_id", quarantined_records.c.ingestion_run_id)
+Index("ix_quarantined_records_run_quarantine_id", quarantined_records.c.ingestion_run_id, quarantined_records.c.quarantine_id)
 Index(
     "ix_quarantined_records_unresolved",
     quarantined_records.c.ingestion_run_id,
@@ -706,6 +734,7 @@ Index(
     data_quality_events.c.severity,
 )
 Index("ix_data_quality_events_quarantine_id", data_quality_events.c.quarantine_id)
+Index("ix_data_quality_events_run_event_id", data_quality_events.c.ingestion_run_id, data_quality_events.c.event_id)
 Index(
     "ix_ai_insight_generations_pending_request",
     ai_insight_generations.c.request_key,

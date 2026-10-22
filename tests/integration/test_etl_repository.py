@@ -2,12 +2,14 @@ from __future__ import annotations
 
 from dataclasses import replace
 import hashlib
+import os
 from typing import Iterator
 from uuid import uuid4
 
 import pandas as pd
 import pytest
-from sqlalchemy import Engine, delete, func, insert, select
+from sqlalchemy import Engine, create_engine, delete, func, insert, select, text
+from sqlalchemy.engine import make_url
 from sqlalchemy.exc import IntegrityError
 
 from supply_chain_analytics.database import tables
@@ -18,7 +20,7 @@ from supply_chain_analytics.etl.models import (
     DQEvent,
     ETLResult,
     ETLCheckpoint,
-    ETLRecoveryError,
+    ETLRecoveryError, ETLTechnicalError,
     QuarantineRecord,
     ReasonCode,
     Reconciliation,
@@ -31,6 +33,73 @@ from supply_chain_analytics.etl.schemas import CANONICAL_COLUMNS
 from supply_chain_analytics.config.settings import Settings
 from tests.etl.conftest import make_raw_rows
 from tests.integration._database import require_integration_database
+
+
+def test_v1_checkpoint_and_recovery_before_o3a_migration(tmp_path) -> None:
+    url = os.environ.get("O3A_PREMIGRATION_DATABASE_URL")
+    if not url:
+        pytest.skip("Set O3A_PREMIGRATION_DATABASE_URL to a disposable d4f82c9a17b3 database")
+    try:
+        database_name = make_url(url).database
+    except Exception:
+        pytest.fail("O3-A pre-migration database URL is invalid", pytrace=False)
+    if not database_name or not database_name.startswith("o3a_test_"):
+        pytest.fail("Pre-migration test refuses a URL outside the o3a_test_ namespace", pytrace=False)
+    engine = create_engine(url)
+    run_id, file_id = uuid4(), uuid4()
+    registered = False
+    try:
+        require_integration_database(engine)
+        with engine.connect() as connection:
+            if connection.scalar(text("SELECT current_database()")) != database_name:
+                pytest.fail("Pre-migration database identity differs", pytrace=False)
+            if connection.scalar(text("SELECT version_num FROM alembic_version")) != "d4f82c9a17b3":
+                pytest.fail("Pre-migration database must be at d4f82c9a17b3", pytrace=False)
+            if connection.scalar(text(
+                "SELECT 1 FROM information_schema.columns WHERE table_schema = 'ops' "
+                "AND table_name = 'etl_checkpoints' AND column_name = 'invalid_mask_order'"
+            )) is not None:
+                pytest.fail("Pre-migration database already has the v2 column", pytrace=False)
+        archive = tmp_path / "archive" / "v1.csv"
+        archive.parent.mkdir()
+        make_raw_rows(3).to_csv(archive, index=False)
+        payload = archive.read_bytes()
+        with engine.begin() as connection:
+            connection.execute(insert(tables.ingestion_files).values(
+                file_id=file_id, checksum_sha256=hashlib.sha256(payload).hexdigest(),
+                original_filename="v1.csv", archived_path="archive/v1.csv",
+                file_size_bytes=len(payload), source_type="folder",
+            ))
+            connection.execute(insert(tables.ingestion_runs).values(
+                ingestion_run_id=run_id, file_id=file_id, source_type="folder",
+                source_identifier=f"o3a-premigration:{run_id}",
+                original_filename="v1.csv", status="RECEIVED",
+            ))
+        registered = True
+        repository = ETLRepository(engine)
+        with pytest.raises(ETLTechnicalError) as caught:
+            repository.load_batch_checkpoint(run_id)
+        assert caught.value.code == "V2_SCHEMA_NOT_READY"
+        settings = Settings(
+            _env_file=None, input_folder=tmp_path / "inbox",
+            archive_folder=archive.parent, rejected_folder=tmp_path / "rejected",
+            log_folder=tmp_path / "logs",
+        )
+        pipeline = ETLPipeline(settings, repository)
+        original = pipeline.run(run_id)
+        restored = pipeline.reconstruct(run_id)
+        pd.testing.assert_frame_equal(restored.accepted_dataframe, original.accepted_dataframe)
+        repository.persist_result(original)
+    finally:
+        if registered:
+            with engine.begin() as connection:
+                for table in (
+                    tables.data_quality_events, tables.quarantined_records,
+                    tables.etl_checkpoints, tables.ingestion_runs,
+                ):
+                    connection.execute(delete(table).where(table.c.ingestion_run_id == run_id))
+                connection.execute(delete(tables.ingestion_files).where(tables.ingestion_files.c.file_id == file_id))
+        engine.dispose()
 
 
 ANALYTICS_TABLES = (
@@ -190,6 +259,9 @@ def test_repository_loads_handoff_and_persists_ops_only(
         assert connection.scalar(select(func.count()).select_from(tables.etl_checkpoints).where(
             tables.etl_checkpoints.c.ingestion_run_id == run_id
         )) == 1
+        assert connection.scalar(select(tables.etl_checkpoints.c.invalid_mask_order).where(
+            tables.etl_checkpoints.c.ingestion_run_id == run_id
+        )) is None
         assert connection.scalar(
             select(func.count()).select_from(tables.quarantined_records).where(
                 tables.quarantined_records.c.ingestion_run_id == run_id
