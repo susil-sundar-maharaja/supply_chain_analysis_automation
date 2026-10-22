@@ -131,22 +131,30 @@ Advance **one stage at a time**. Inspect the exact stage scope and report findin
 
 ## SQLite-only evaluation roadmap
 
-The S stages are proposed evaluation and decision gates, not approval to implement them. Apply `INSPECT → REVIEW → IMPLEMENT → VERIFY → COMMIT` separately to each implementation milestone; do not advance automatically.
+S1 design inspection is completed and reviewed. Its **S2 DESIGN READY** verdict records the reviewed design; it does not authorize S2 implementation, database activity, a benchmark, or migration. Apply `INSPECT → REVIEW → IMPLEMENT → VERIFY → COMMIT` separately to each implementation milestone; do not advance automatically.
 
 ### S1 — SQLite proof-of-concept design
 
 - Specify the permanent SQLite schema, storage types, constraints, transaction/locking model, migration and rollback approach, local persistence/backup, and separate cloud-hosted compatibility criteria. Map every PostgreSQL-specific dependency and preserve the 12-table, 20-KPI, DQ, checkpoint, idempotency, and restart contracts.
-- **Status:** **PROPOSED / NOT STARTED**.
+- **Reviewed design:** Build one isolated, disposable SQLite proof of concept. The existing PostgreSQL application path and primary database remain untouched; later comparisons use a separate isolated PostgreSQL database. Keep the immutable source archive and protected sample assets unchanged.
+- **Storage boundary:** Use two separate SQLite files: the existing run-owned, disposable DQ scratch workspace and a separate prototype business database. The latter holds all seven master and five transactional business tables plus one minimal prototype-run metadata table for lineage and replay identity. It is durable only within the isolated prototype; it does not become the production authority. Any load staging is transient and removed before a successful commit.
+- **Bounded processing:** Reuse the existing pandas/NumPy coercion, at-most-5,000-source-row CSV reader, verified global batch DQ, and bounded accepted-row iterator where their contracts apply. Preserve cross-batch exact/canonical duplicates, first-occurrence behavior, business-key and master conflicts, corrections, grouped IQR, quarantine evidence, source-row reconciliation, all relationships, and one atomic twelve-table load. Check archive identity, accepted/DQ fingerprints, rollback, replay, and same-run idempotency without changing production routing.
+- **Schema and analytics:** Reproduce source keys, FK/UNIQUE/NOT NULL/CHECK behavior and all 20 M6 KPI result contracts, including numerator, denominator, eligible/excluded/date-unscoped counts, KPI-specific date basis, supported filters, and null results. Use scale-checked integers for PostgreSQL `NUMERIC(p,s)` values and Python `Decimal` for exact aggregate/ratio calculations; validate ISO date and timezone-naive timestamp round trips. SQLite floating-point `AVG`/`SUM` alone is not an exact numeric substitute.
+- **S2 proposed implementation files:** `src/supply_chain_analytics/sqlite_poc_schema.py`, `src/supply_chain_analytics/sqlite_poc_loader.py`, `src/supply_chain_analytics/sqlite_poc_kpi.py`, `tests/sqlite_poc/test_loader.py`, and `tests/sqlite_poc/test_kpi.py`. This is a proposal for separately approved S2 work, not an implemented file list.
+- **Proposed S3 performance decision thresholds, not approved or measured results:** On a separately authorized 100,000-row run, peak Python private memory at most 0.75 GiB and at least 25% below a fresh isolated PostgreSQL comparison; median end-to-end time at most 1.25 times that comparison; combined process CPU time at most 1.5 times; peak scratch-plus-business disk at most twice the comparable isolated PostgreSQL data footprint. Measure before deciding; the historical 46.50-second/1.350-GiB PostgreSQL result is context, not a like-for-like S3 run.
+- **Open risks:** The PRD quarantine denominator differs from implemented batch DQ; SQLite single-writer contention and WAL growth need measurement; scaled-decimal and date/timestamp parity need proof; PostgreSQL v1/v2 checkpoint compatibility and restart policy remain open; cloud-hosted SQLite persistence, backup, and free-tier limits remain unverified. These are decision gates before full migration, not evidence of failure or success in S1.
+- **Status:** **DESIGN COMPLETED / REVIEWED — S2 DESIGN READY**. No prototype, database work, tests, or 100K benchmark were performed in S1.
 
 ### S2 — Isolated SQLite prototype
 
 - With separate approval, build and verify a disposable SQLite prototype without changing the existing production path, primary database, or archived source. Reuse the completed bounded reader, global DQ, and checkpoint work where their contracts remain valid; keep scratch and permanent storage distinct.
-- **Status:** **PROPOSED / NOT STARTED**.
+- **Status:** **DESIGN READY / IMPLEMENTATION PENDING**; separate S2 approval required.
 
 ### S3 — SQLite versus PostgreSQL comparison
 
-- Against isolated databases and the same fixtures, compare all seven master and five transaction tables, all 20 KPIs, business values and relationships, ETL/DQ decisions and evidence, checkpoint/recovery behavior, transaction rollback, idempotency, and restart.
-- Measure Python and database RAM, CPU, stage and end-to-end processing time, and scratch/permanent/temporary disk use. Include the 100K workload only after its separate verification approval. Report exact mismatches and measured trade-offs rather than assuming a SQLite benefit.
+- Use the same archived source fixtures, settings, and equivalent run identity in fresh, isolated SQLite and PostgreSQL databases; the primary database is not a comparison target, even though it is currently reported to have no loaded business data. Compare all seven master and five transactional tables by key, count, every business column, run lineage, PK/UNIQUE/FK behavior, and Decimal/date/timestamp values. Treat generated surrogate IDs as identities to validate by their business keys.
+- Compare global ETL/DQ source-row dispositions, correction and quarantine evidence, ordered events, accepted/DQ fingerprints, all 20 KPI values and their numerator, denominator, eligible/excluded/date-unscoped counts, filters, date bases, nulls, and previous periods. Exercise atomic rollback, cross-run master enrichment, immutable-fact conflicts, archive replay, restart, and same-run idempotency.
+- Measure peak Python private memory, isolated database-process memory, available system RAM, Python/database CPU and I/O, stage and end-to-end runtime, and scratch/permanent/temporary disk peaks with a documented repeated-run method. Compare both end-to-end and load/KPI stages so existing full-frame PostgreSQL ETL is not mistaken for a database-engine-only difference. Include the 100K workload only after its separate verification approval. Report exact mismatches and measured trade-offs rather than assuming a SQLite benefit.
 - **Status:** **PROPOSED / NOT STARTED**.
 
 ### S4 — Architecture review and decision
