@@ -6,6 +6,7 @@
 - Reviewed design baseline: `e87888a2d865f93bfdcc78b48282508f72f751af`
 - O1 architecture inspection: **DESIGN REVIEWED AND APPROVED**. The planning-document commit is explicitly authorized. This approval does not authorize batch implementation, database work, or a 100K run.
 - Objective: reduce peak Python RAM through genuine 5,000-source-row batch processing while preserving exact ETL/Data Quality (DQ) results, PostgreSQL business data, all M6 KPI outputs, and safe restart behavior. Correctness, bounded RAM, and recovery take priority over speed.
+- This is a trial/portfolio prototype, not a universal multi-customer product. Before continuing PostgreSQL batch optimization, evaluate whether SQLite can serve as the sole permanent database. PostgreSQL remains in the existing production architecture and as the comparison baseline; this documentation decision does not authorize its removal or a new production pipeline.
 
 ## Measured baseline and provisional target
 
@@ -19,7 +20,9 @@
 
 The provisional batch target is **at most 0.75 GiB peak Python private memory** on a comparable 100K run. It is **unverified**, not a forecast or service guarantee. Measure PostgreSQL memory, system available RAM, processing time, and scratch disk usage alongside it. The historical baseline does not prove that every row-level assertion has been rerun at this HEAD.
 
-## Approved architecture and invariants
+## Previously approved PostgreSQL batch architecture and invariants (implementation paused)
+
+The design below remains the recorded PostgreSQL-authoritative batch plan and comparison baseline. Completed O1 through O3-A work is preserved. Its remaining O3-B and O4 implementation steps are not authorized while the SQLite-only decision is pending.
 
 1. Read the immutable archived CSV with pandas `chunksize=5000`, retaining the existing 69-column header, parsing options, dtypes, and logical `source_row_number` contract. Make the source-row chunk size configurable with a default of 5,000; use separately measured byte/row limits for DQ inserts and PostgreSQL COPY.
 2. Put raw and typed source values, row dispositions, global-rule working data, and bounded evidence into a **disposable, run-owned, disk-backed SQLite workspace** with explicit typed columns. Do not persist an intermediate CSV-to-JSON conversion. The SQLite file is scratch, never authoritative business storage; the immutable archive remains the recovery source.
@@ -44,7 +47,14 @@ SQLite work files require restricted ownership and permissions, run-ID-specific 
 
 `INSPECT → REVIEW → IMPLEMENT → VERIFY → COMMIT`
 
-Advance **one stage at a time**. Inspect the exact stage scope and report findings; obtain explicit stage implementation approval after review. Implementation approval does not automatically authorize verification: present the implemented change for review and obtain separate verification approval before running the required tests, including destructive or 100K verification. Verification results do not automatically authorize a commit or the next stage. Review the exact changed-file list and results, then obtain explicit commit approval; do not push unless separately authorized. O2-A, O2-B, and O3-A are complete; O3-B and O4 have not started.
+Advance **one stage at a time**. Inspect the exact stage scope and report findings; obtain explicit stage implementation approval after review. Implementation approval does not automatically authorize verification: present the implemented change for review and obtain separate verification approval before running the required tests, including destructive or 100K verification. Verification results do not automatically authorize a commit or the next stage. Review the exact changed-file list and results, then obtain explicit commit approval; do not push unless separately authorized. O1, O2-A, O2-B, and O3-A are complete. O3-B is **PAUSED** without implementation; O4 is **ON HOLD** without implementation pending the architecture decision. Each SQLite implementation milestone also requires separate approval.
+
+## Architecture evaluation decision and documentation policy
+
+- Evaluate SQLite as the sole permanent operational and manufacturing analytics database, including local and cloud-hosted SQLite-compatible deployment as separate cases. Keep the existing run-owned SQLite scratch workspace concept separate from any permanent authoritative database.
+- Retain PostgreSQL temporarily for the working production path and isolated, like-for-like comparison. Do not remove PostgreSQL, activate the inactive 5,000-row pipeline, implement O3-B, or begin O4 until the evaluation is reviewed and the next exact milestone is approved.
+- Reuse and update the existing PRD, `ARCHITECTURE.md`, an existing TRD if one is present, existing design rules (`RULES.md` and `DESIGN.md` where relevant), and this plan when changes are approved. Do not create replacement PRD, architecture, TRD, or rules documents. Existing architecture documents remain unchanged until a SQLite migration is explicitly approved. This documentation-only update changes this plan alone.
+- Preserve the open PRD-versus-production quarantine-denominator discrepancy, legacy checkpoint compatibility policy, unapplied O3-A migration on the primary database, unmeasured end-to-end 100K RAM target, and cloud persistence/free-tier limitations as decision gates. No outcome or resource improvement is assumed before verification.
 
 ## Milestones
 
@@ -56,7 +66,7 @@ Advance **one stage at a time**. Inspect the exact stage scope and report findin
 - **Acceptance criteria:** Baseline, proposed architecture, compatibility gates, staged work, and verification criteria are reviewable. No batch implementation is claimed.
 - **Required tests:** Read-only file scope, `git diff --check`, and Git status; no pipeline or database tests.
 - **Risks:** Design assumptions about pandas/SQLite equivalence remain unproven until focused tests.
-- **Status:** **DESIGN REVIEWED AND APPROVED**; planning-document commit authorized.
+- **Status:** **COMPLETED — DESIGN REVIEWED AND APPROVED**; planning-document commit authorized.
 - **Commit hash:** See Git history after the authorized documentation commit.
 
 ### O2-A — Reader and SQLite scratch workspace
@@ -93,7 +103,7 @@ Advance **one stage at a time**. Inspect the exact stage scope and report findin
 - **Required tests:** Golden byte/hash comparisons, reordered accepted rows and DQ records, archive mutation, changed settings/logic, missing checkpoint, interrupted M4, post-commit restart, and duplicate-evidence prevention in isolated PostgreSQL.
 - **Implemented and verified:** A batch-specific v2 checkpoint streams accepted and DQ fingerprints, persists M4 evidence atomically, and reconstructs from the immutable archive with bounded scratch processing. Scratch schema v4 retains mask-order identity and guarded Windows ACL, ownership, sidecar, reparse-point, and file-identity checks. Legacy v1 checkpoint persistence and recovery remain compatible. Migration `6b4e0f9d2a31` and v2 persistence, rollback, tamper detection, and cross-process recovery were verified only in isolated PostgreSQL; the primary database was not contacted or migrated.
 - **Verification:** Focused Windows ACL tests: **14 passed, 1 skipped**; the separate opt-in real-ACL cross-process reopen test passed. Hash seeds 11 and 79 produced identical accepted and DQ checkpoint hashes, accepted rows, and ordered events; recovery added no duplicate PostgreSQL evidence. The tiny two-row probe reduced PowerShell launches from **110 to 1** and processing time from **32.96 seconds to 1.025 seconds** with real ACL checks enabled. The native symlink test was skipped because Windows symlink creation was unavailable; deterministic reparse-point rejection passed.
-- **Remaining limitations:** The full 5,001-row test-file run was interrupted before completion; its required focused security subset passed separately. End-to-end 100K RAM reduction remains unmeasured and requires O4 verification. The O3-A migration has not been applied to the primary database. The separate PRD-versus-production quarantine-denominator business-rule decision remains open before customer deployment. O3-B and O4 remain **NOT STARTED**.
+- **Remaining limitations:** The full 5,001-row test-file run was interrupted before completion; its required focused security subset passed separately. End-to-end 100K RAM reduction remains unmeasured and requires O4 verification. The O3-A migration has not been applied to the primary database. The separate PRD-versus-production quarantine-denominator business-rule decision remains open before customer deployment. O3-B and O4 had **NOT STARTED** at O3-A closeout.
 - **Status:** **VERIFIED / COMPLETED**.
 - **Commit:** See Git history for the O3-A closeout commit.
 
@@ -105,21 +115,58 @@ Advance **one stage at a time**. Inspect the exact stage scope and report findin
 - **Acceptance criteria:** Global mapping consistency and first-source-row selection match legacy; all 12 tables, FK checks, conflicts, counts, and lineage match; M5 commits all or nothing; same-run retry adds zero rows.
 - **Required tests:** Keys repeated across COPY buffers, source-grain collapse, null-to-value master enrichment, changed immutable facts, FK failures, mid-COPY/merge crash rollback, post-commit restart, and idempotency in isolated PostgreSQL.
 - **Risks:** PostgreSQL temporary storage and sort memory, COPY round trips, transaction duration, and worker-lock loss during a long load.
-- **Status:** **NOT STARTED**.
+- **Status:** **PAUSED / NOT IMPLEMENTED** pending review of the SQLite-only evaluation and a separate decision on whether to resume PostgreSQL batch loading.
 - **Commit hash:** `PENDING`.
 
 ### O4 — End-to-end cutover, verification, benchmark, and closeout
 
 - **Objective:** Route the real watcher/worker through the bounded path only after all earlier gates pass; compare exact output and measure resources on the 100K workload.
-- **Expected files:** `src/supply_chain_analytics/orchestration/worker.py`, `src/supply_chain_analytics/config/settings.py`, `tests/integration/test_orchestration.py`, `tests/integration/test_kpi_service.py`, `tests/integration/test_m7_dashboard.py`, `B2B_Manufacturing_Supply_Chain_Automation_PRD.md`, `ARCHITECTURE.md`, and `README.md`; adjust this whitelist by review before implementation. M6 KPI formula files and AI files are excluded. No migration expected under the approved SQLite design.
+- **Expected files under the previously approved PostgreSQL-authoritative batch design:** `src/supply_chain_analytics/orchestration/worker.py`, `src/supply_chain_analytics/config/settings.py`, `tests/integration/test_orchestration.py`, `tests/integration/test_kpi_service.py`, `tests/integration/test_m7_dashboard.py`, `B2B_Manufacturing_Supply_Chain_Automation_PRD.md`, `ARCHITECTURE.md`, and `README.md`; adjust this whitelist by review before implementation. M6 KPI formula files and AI files are excluded. No migration was expected under that prior design. This list does not authorize a SQLite cutover.
 - **Prerequisites:** O2-A through O3-B accepted; v1 checkpoint deployment gate cleared; isolated PostgreSQL databases and a controlled benchmark environment prepared; separate authorization obtained for 100K/destructive verification.
 - **Acceptance criteria:** Exact comparison criteria below pass; no full-dataset Python accumulation; measured Python peak meets or explicitly misses the unverified 0.75 GiB target; no partial analytics or duplicate evidence after crash/restart; documentation reports actual measured limits.
 - **Required tests:** End-to-end watcher and worker, fault injection at M4/M5 boundaries, all 12 tables, all 20 KPIs, dashboard filtering, same-run replay, isolated 100K differential run, and Python/PostgreSQL/system/disk/time measurements.
 - **Risks:** Performance regression, scratch/database disk pressure, environment-dependent RAM readings, and incomplete coverage of old checkpoints.
-- **Status:** **NOT STARTED**.
+- **Status:** **ON HOLD / NOT IMPLEMENTED** pending the architecture decision; no production batch cutover is authorized.
 - **Commit hash:** `PENDING`.
 
-## Final exact-output and resource comparison
+## SQLite-only evaluation roadmap
+
+The S stages are proposed evaluation and decision gates, not approval to implement them. Apply `INSPECT → REVIEW → IMPLEMENT → VERIFY → COMMIT` separately to each implementation milestone; do not advance automatically.
+
+### S1 — SQLite proof-of-concept design
+
+- Specify the permanent SQLite schema, storage types, constraints, transaction/locking model, migration and rollback approach, local persistence/backup, and separate cloud-hosted compatibility criteria. Map every PostgreSQL-specific dependency and preserve the 12-table, 20-KPI, DQ, checkpoint, idempotency, and restart contracts.
+- **Status:** **PROPOSED / NOT STARTED**.
+
+### S2 — Isolated SQLite prototype
+
+- With separate approval, build and verify a disposable SQLite prototype without changing the existing production path, primary database, or archived source. Reuse the completed bounded reader, global DQ, and checkpoint work where their contracts remain valid; keep scratch and permanent storage distinct.
+- **Status:** **PROPOSED / NOT STARTED**.
+
+### S3 — SQLite versus PostgreSQL comparison
+
+- Against isolated databases and the same fixtures, compare all seven master and five transaction tables, all 20 KPIs, business values and relationships, ETL/DQ decisions and evidence, checkpoint/recovery behavior, transaction rollback, idempotency, and restart.
+- Measure Python and database RAM, CPU, stage and end-to-end processing time, and scratch/permanent/temporary disk use. Include the 100K workload only after its separate verification approval. Report exact mismatches and measured trade-offs rather than assuming a SQLite benefit.
+- **Status:** **PROPOSED / NOT STARTED**.
+
+### S4 — Architecture review and decision
+
+- Review correctness, resource measurements, local operation, cloud persistence and free-tier limits, migration risk, and the unresolved compatibility gates. Decide whether a SQLite-only migration is justified or the PostgreSQL-authoritative design should resume.
+- **Status:** **PROPOSED / NOT STARTED**.
+
+### S5 — Full SQLite migration, only if approved
+
+- Require explicit migration approval after S4. Only then plan the production schema, repositories, loading, orchestration, KPI, dashboard, AI persistence, data migration, and updates to existing architecture documents. Do not treat S1-S4 approval as S5 approval.
+- **Status:** **CONDITIONAL / NOT STARTED**.
+
+### S6 — End-to-end verification and closeout
+
+- After a successful approved migration, separately verify the full pipeline, all 12 tables and 20 KPIs, DQ and recovery, 100K resources, restart/idempotency, and local operation; evaluate cloud deployment and persistence independently. Update existing project documents for the verified architecture and limits after review.
+- **Status:** **CONDITIONAL / NOT STARTED**.
+
+## Previously planned PostgreSQL batch exact-output and resource comparison
+
+This remains the O4 comparison protocol if the PostgreSQL-authoritative path resumes. S3 separately compares the isolated SQLite prototype with the PostgreSQL baseline.
 
 Use the legacy pipeline as an oracle on small adversarial fixtures first. For the authorized 100K comparison, use **separate isolated PostgreSQL databases** with the same source fixture and equivalent run metadata. Never modify the primary application database. Compare:
 
