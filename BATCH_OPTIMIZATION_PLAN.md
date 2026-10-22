@@ -44,7 +44,7 @@ SQLite work files require restricted ownership and permissions, run-ID-specific 
 
 `INSPECT → REVIEW → IMPLEMENT → VERIFY → COMMIT`
 
-Advance **one stage at a time**. Inspect the exact stage scope and report findings; obtain explicit stage implementation approval after review. Implementation approval does not automatically authorize verification: present the implemented change for review and obtain separate verification approval before running the required tests, including destructive or 100K verification. Verification results do not automatically authorize a commit or the next stage. Review the exact changed-file list and results, then obtain explicit commit approval; do not push unless separately authorized. O2-A is complete; later implementation stages have not started.
+Advance **one stage at a time**. Inspect the exact stage scope and report findings; obtain explicit stage implementation approval after review. Implementation approval does not automatically authorize verification: present the implemented change for review and obtain separate verification approval before running the required tests, including destructive or 100K verification. Verification results do not automatically authorize a commit or the next stage. Review the exact changed-file list and results, then obtain explicit commit approval; do not push unless separately authorized. O2-A and O2-B are complete; O3-A, O3-B, and O4 have not started.
 
 ## Milestones
 
@@ -75,13 +75,14 @@ Advance **one stage at a time**. Inspect the exact stage scope and report findin
 ### O2-B — Global batch Data Quality
 
 - **Objective:** Reproduce every M4 DQ decision and correction with disk-backed global passes and bounded Python batches.
-- **Expected files:** `src/supply_chain_analytics/etl/quality.py`, new `src/supply_chain_analytics/etl/batch_quality.py`, `src/supply_chain_analytics/etl/pipeline.py`, `src/supply_chain_analytics/etl/models.py`, `tests/etl/test_quality.py`, and `tests/etl/test_pipeline.py`. No migration expected.
+- **Implemented files:** New `src/supply_chain_analytics/etl/batch_quality.py` and `tests/etl/test_batch_quality.py`; extended `src/supply_chain_analytics/etl/spool.py` and `tests/etl/test_spool.py`. Legacy quality, pipeline, schemas, models, checkpoint, and PostgreSQL loading remain unchanged. No migration was needed.
 - **Prerequisites:** O2-A accepted; a legacy small-fixture oracle exists for row, event, quarantine, and correction comparison.
 - **Acceptance criteria:** Exact cross-batch duplicate, key/master, missing-value, derived-value, order-rollup, quarantine-ratio, and full-group IQR results; accepted and rejected identities match; no later full-data materialization.
-- **Required tests:** Boundary-spanning raw/canonical duplicates and conflicts; first occurrence; peer groups of 49/50/51 and larger than one chunk; IQR ties/nulls; exact 10% ratio; multi-event quarantine precedence; randomized differential fixtures.
-- **Risks:** Percentile interpolation, nullable grouping, and rule/event ordering can change classifications.
-- **Status:** **NOT STARTED**.
-- **Commit hash:** `PENDING`.
+- **Implemented and verified:** An inactive batch-specific interface reads accepted rows, dispositions, quarantine records, and ordered DQ events in bounded pages. Scratch schema v3 adds disk-backed indexed DQ state, working values, representatives, events, and IQR peers; incompatible v2 workspaces are rejected safely. Global passes preserve cross-batch raw/canonical duplicates, first occurrence, conflicting business keys, all 13 master mappings, order-level rollups, four grouped IQR rules, correction values, and first quarantine reasons. The production denominator remains `quarantined_rows / (source_rows - raw_exact_duplicates)` with strict-greater-than rejection. Production ETL routing remains unchanged.
+- **Verification:** Focused ETL/DQ suite: **83 passed, 0 failed, 1 skipped**. Same-process differential checks matched accepted business values and source rows, duplicate/quarantine identities, original raw quarantine payloads, first reasons, and complete ordered event contents. Additional bounded probes passed recovery and conflict cases for all 13 mappings, plus grouped IQR, zero/non-finite spread, and indexed query-plan checks. Two separate hash-seed comparisons passed within their respective processes. Windows ACL, sidecar ownership, rollback, cleanup, and schema-version checks passed. The native Windows symlink test was skipped because this environment could not create a symlink; reparse-point rejection was checked separately.
+- **Remaining risks:** Cross-process checkpoint/event compatibility requires an O3-A decision. The PRD-versus-production quarantine-denominator discrepancy requires a separate business-rule decision before customer deployment. End-to-end RAM reduction remains unmeasured and requires O4 verification; no 100K benchmark was run.
+- **Status:** **VERIFIED / COMPLETED**.
+- **Commit:** See Git history for the O2-B closeout commit.
 
 ### O3-A — Checkpoint and restart reconstruction
 

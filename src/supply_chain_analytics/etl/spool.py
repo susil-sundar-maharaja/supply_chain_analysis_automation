@@ -6,6 +6,7 @@ This module has no production caller. The archived CSV remains the recovery sour
 from __future__ import annotations
 
 import ctypes
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import shutil
@@ -31,7 +32,7 @@ from supply_chain_analytics.etl.schemas import (
 
 
 DEFAULT_CHUNK_ROWS = 5_000
-_SCHEMA_VERSION = 2
+_SCHEMA_VERSION = 3
 _MIN_FREE_BYTES = 512 * 1024 * 1024
 _SIDECARS = ("-journal", "-wal", "-shm")
 _MASK_COLUMNS = INTEGER_COLUMNS | NUMERIC_COLUMNS | BOOLEAN_COLUMNS | DATE_COLUMNS | TIMESTAMP_COLUMNS
@@ -265,6 +266,11 @@ _TYPED_COLUMNS_SQL = ", ".join(f"{_quoted(column)} {_sql_type(column)}" for colu
 _COLUMN_NAMES = ", ".join(_quoted(column) for column in CANONICAL_COLUMNS)
 _INSERT_NAMES = "source_row_number, " + _COLUMN_NAMES
 _PLACEHOLDERS = ", ".join("?" for _ in range(len(CANONICAL_COLUMNS) + 1))
+_DQ_LOOKUP_COLUMNS = (
+    "order_line_id", "production_order_id", "shipment_id", "customer_id",
+    "carrier_id", "supplier_id", "plant_id", "warehouse_id",
+    "product_id", "vehicle_id", "order_id",
+)
 
 
 def _typed_scalar(column: str, value: object) -> object:
@@ -345,6 +351,8 @@ class ScratchWorkspace:
             connection.execute("PRAGMA cache_size=-2048")
             connection.execute("PRAGMA mmap_size=0")
             connection.execute("PRAGMA temp_store=MEMORY")
+            if connection.execute("PRAGMA temp_store").fetchone()[0] != 2:
+                raise ETLTechnicalError("SCRATCH_TEMP_UNSAFE", "SQLite memory temp store is unavailable")
             connection.execute("PRAGMA foreign_keys=ON")
             connection.executescript(
                 "CREATE TABLE workspace_meta ("
@@ -364,11 +372,51 @@ class ScratchWorkspace:
                 "REFERENCES raw_rows(source_row_number), column_name TEXT NOT NULL, "
                 "flag_value INTEGER CHECK (flag_value = 1 OR flag_value IS NULL), "
                 "PRIMARY KEY (source_row_number, column_name));"
+                "CREATE TABLE dq_meta (state TEXT NOT NULL, source_rows INTEGER, "
+                "accepted_rows INTEGER, quarantined_rows INTEGER, duplicate_rows INTEGER, "
+                "raw_exact_duplicates INTEGER, warning_count INTEGER, error_count INTEGER, "
+                "correction_count INTEGER, outlier_count INTEGER, batch_status TEXT);"
+                "CREATE TABLE dq_mask_order (ordinal INTEGER PRIMARY KEY, "
+                "column_name TEXT NOT NULL UNIQUE);"
+                "CREATE TABLE dq_state (source_row_number INTEGER PRIMARY KEY "
+                "REFERENCES raw_rows(source_row_number), disposition TEXT NOT NULL "
+                "DEFAULT 'ACTIVE', reason_code TEXT, reason_message TEXT);"
+                f"CREATE TABLE dq_work (source_row_number INTEGER PRIMARY KEY "
+                f"REFERENCES raw_rows(source_row_number), {_TYPED_COLUMNS_SQL});"
+                "CREATE TABLE dq_raw_representatives (fingerprint TEXT NOT NULL, "
+                "source_row_number INTEGER NOT NULL PRIMARY KEY "
+                "REFERENCES raw_rows(source_row_number));"
+                "CREATE INDEX dq_raw_fingerprint ON dq_raw_representatives "
+                "(fingerprint, source_row_number);"
+                "CREATE TABLE dq_typed_representatives (fingerprint TEXT NOT NULL, "
+                "source_row_number INTEGER NOT NULL PRIMARY KEY "
+                "REFERENCES raw_rows(source_row_number));"
+                "CREATE INDEX dq_typed_fingerprint ON dq_typed_representatives "
+                "(fingerprint, source_row_number);"
+                "CREATE TABLE dq_events (event_id INTEGER PRIMARY KEY, phase INTEGER NOT NULL, "
+                "rule INTEGER NOT NULL, source_row_number INTEGER, rule_code TEXT NOT NULL, "
+                "severity TEXT NOT NULL, payload TEXT NOT NULL);"
+                "CREATE INDEX dq_event_order ON dq_events "
+                "(phase, rule, source_row_number, event_id);"
+                "CREATE TABLE dq_peers (rule INTEGER NOT NULL, group_a TEXT NOT NULL, "
+                "group_b TEXT NOT NULL, value REAL NOT NULL, "
+                "source_row_number INTEGER NOT NULL);"
+                "CREATE INDEX dq_peer_order ON dq_peers "
+                "(rule, group_a, group_b, value, source_row_number);"
+                "CREATE TABLE dq_peer_counts (rule INTEGER NOT NULL, group_a TEXT NOT NULL, "
+                "group_b TEXT NOT NULL, peer_count INTEGER NOT NULL, "
+                "PRIMARY KEY (rule, group_a, group_b));"
             )
+            for column in _DQ_LOOKUP_COLUMNS:
+                connection.execute(
+                    f"CREATE INDEX dq_work_{column} ON dq_work "
+                    f"({_quoted(column)}, source_row_number)"
+                )
             connection.execute(
                 "INSERT INTO workspace_meta VALUES (?, ?, ?, ?, ?, 'INCOMPLETE', 0)",
                 (_SCHEMA_VERSION, str(run_id), archive_identity, archive_sha256.lower(), archive_size_bytes),
             )
+            connection.execute("INSERT INTO dq_meta (state) VALUES ('EMPTY')")
             workspace = cls(path, connection, chunk_rows)
             workspace._verify_files()
             return workspace
@@ -410,6 +458,8 @@ class ScratchWorkspace:
             connection.execute("PRAGMA cache_size=-2048")
             connection.execute("PRAGMA mmap_size=0")
             connection.execute("PRAGMA temp_store=MEMORY")
+            if connection.execute("PRAGMA temp_store").fetchone()[0] != 2:
+                raise ETLTechnicalError("SCRATCH_TEMP_UNSAFE", "SQLite memory temp store is unavailable")
             connection.execute("PRAGMA foreign_keys=ON")
             workspace = cls(path, connection, chunk_rows)
             if connection.execute("PRAGMA journal_mode").fetchone()[0].lower() != "delete":
@@ -432,6 +482,10 @@ class ScratchWorkspace:
                 raise ETLTechnicalError("SCRATCH_IDENTITY_MISMATCH", "Scratch row count differs")
             if metadata[0][6] != connection.execute("SELECT COUNT(*) FROM typed_rows").fetchone()[0]:
                 raise ETLTechnicalError("SCRATCH_IDENTITY_MISMATCH", "Typed row count differs")
+            if metadata[0][6] != connection.execute("SELECT COUNT(*) FROM dq_work").fetchone()[0]:
+                raise ETLTechnicalError("SCRATCH_IDENTITY_MISMATCH", "DQ work row count differs")
+            if metadata[0][6] != connection.execute("SELECT COUNT(*) FROM dq_state").fetchone()[0]:
+                raise ETLTechnicalError("SCRATCH_IDENTITY_MISMATCH", "DQ disposition row count differs")
             workspace._verify_files()
             return workspace
         except (sqlite3.Error, ETLTechnicalError) as exc:
@@ -495,11 +549,31 @@ class ScratchWorkspace:
             self._connection.execute("BEGIN IMMEDIATE")
             if self.state != "INCOMPLETE":
                 raise ValueError("Completed scratch cannot be appended")
+            mask_order = tuple(normalized.invalid_type_masks)
+            saved_order = tuple(
+                row[0] for row in self._connection.execute(
+                    "SELECT column_name FROM dq_mask_order ORDER BY ordinal"
+                )
+            )
+            if saved_order and saved_order != mask_order:
+                raise ValueError("Invalid-mask column order changed between chunks")
+            if not saved_order:
+                self._connection.executemany(
+                    "INSERT INTO dq_mask_order VALUES (?, ?)",
+                    ((ordinal, column) for ordinal, column in enumerate(mask_order)),
+                )
             self._connection.executemany(
                 f"INSERT INTO raw_rows ({_INSERT_NAMES}) VALUES ({_PLACEHOLDERS})", raw_values()
             )
             self._connection.executemany(
                 f"INSERT INTO typed_rows ({_INSERT_NAMES}) VALUES ({_PLACEHOLDERS})", typed_values()
+            )
+            self._connection.executemany(
+                f"INSERT INTO dq_work ({_INSERT_NAMES}) VALUES ({_PLACEHOLDERS})", typed_values()
+            )
+            self._connection.executemany(
+                "INSERT INTO dq_state (source_row_number) VALUES (?)",
+                ((int(row),) for row in raw.index),
             )
             self._connection.executemany(
                 "INSERT INTO mask_chunks VALUES (?, ?, ?, ?)",
@@ -636,9 +710,16 @@ class ScratchWorkspace:
                 "ORDER BY source_row_number, column_name",
                 (indexes[0], last),
             ).fetchall()
+            mask_order = tuple(
+                row[0] for row in self._connection.execute(
+                    "SELECT column_name FROM dq_mask_order ORDER BY ordinal"
+                )
+            )
+            if len(mask_order) != len(_MASK_COLUMNS) or set(mask_order) != _MASK_COLUMNS:
+                raise ETLTechnicalError("SCRATCH_CORRUPT", "Invalid-mask order is incomplete")
             masks = {
                 column: pd.Series(False, index=raw.index, dtype=mask_dtypes[column], name=column)
-                for column in _MASK_COLUMNS
+                for column in mask_order
             }
             for source_row, column, flag in flags:
                 if column not in masks or source_row not in raw.index:
@@ -649,6 +730,63 @@ class ScratchWorkspace:
                     raise ETLTechnicalError("SCRATCH_CORRUPT", "Invalid-type flag has an invalid value")
                 masks[column].at[source_row] = pd.NA if flag is None else True
             yield raw, CoercionResult(typed, masks)
+
+    def work_chunk(self, source_rows: pd.Index) -> pd.DataFrame:
+        """Read at most one source chunk of mutable DQ values with legacy dtypes."""
+        if self._closed or not 0 < len(source_rows) <= self.chunk_rows:
+            raise ValueError("DQ work read exceeds the source chunk bound")
+        indexes = [int(row) for row in source_rows]
+        if indexes != list(range(indexes[0], indexes[0] + len(indexes))):
+            raise ValueError("DQ work source rows must be contiguous")
+        self._verify_files()
+        rows = self._connection.execute(
+            f"SELECT source_row_number, {_COLUMN_NAMES} FROM dq_work "
+            "WHERE source_row_number BETWEEN ? AND ? "
+            "ORDER BY source_row_number LIMIT ?",
+            (indexes[0], indexes[-1], len(indexes)),
+        ).fetchall()
+        if [row[0] for row in rows] != indexes:
+            raise ETLTechnicalError("SCRATCH_CORRUPT", "DQ work rows differ from source rows")
+        frame = pd.DataFrame(
+            [row[1:] for row in rows], columns=CANONICAL_COLUMNS,
+            index=pd.Index(indexes, name="source_row_number"),
+        )
+        for column in CANONICAL_COLUMNS:
+            if column in INTEGER_COLUMNS:
+                frame[column] = frame[column].astype("Int64")
+            elif column in NUMERIC_COLUMNS:
+                frame[column] = frame[column].astype("Float64")
+            elif column in BOOLEAN_COLUMNS:
+                frame[column] = frame[column].astype("boolean")
+            elif column in DATE_COLUMNS or column in TIMESTAMP_COLUMNS:
+                frame[column] = pd.to_datetime(frame[column], errors="raise")
+            else:
+                frame[column] = frame[column].astype("string")
+        return frame
+
+    @contextmanager
+    def dq_session(self, *, write: bool = False) -> Iterator[sqlite3.Connection]:
+        """Expose the verified run-owned connection to the inactive DQ stage."""
+        if self._closed or self.state != "COMPLETE":
+            raise ETLTechnicalError("SCRATCH_STATE_INVALID", "DQ requires complete scratch input")
+        self._verify_files()
+        if self._connection.execute("PRAGMA temp_store").fetchone()[0] != 2:
+            raise ETLTechnicalError("SCRATCH_TEMP_UNSAFE", "SQLite memory temp store changed")
+        if self._connection.execute("PRAGMA journal_mode").fetchone()[0].lower() != "delete":
+            raise ETLTechnicalError("SCRATCH_JOURNAL_UNSAFE", "Scratch journal mode changed")
+        if write:
+            _require_free(self.path.parent, _MIN_FREE_BYTES)
+            self._connection.execute("BEGIN IMMEDIATE")
+        try:
+            yield self._connection
+            if write:
+                self._connection.commit()
+        except Exception:
+            if write:
+                self._connection.rollback()
+            raise
+        finally:
+            self._verify_files()
 
     def _verify_files(self) -> None:
         _safe_component(self.path)

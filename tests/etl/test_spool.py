@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import sqlite3
 import subprocess
 from types import SimpleNamespace
 from uuid import uuid4
@@ -181,6 +182,123 @@ def test_bounded_append_and_read_limits(
         with pytest.raises(ValueError, match="read_rows"):
             list(workspace.iter_chunks(read_rows=3))
         assert workspace.row_count == 0
+    finally:
+        workspace.close()
+
+
+def test_dq_schema_and_mask_order_survive_reopen(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, raw_rows: pd.DataFrame,
+) -> None:
+    workspace, run_id = _create(tmp_path, monkeypatch, chunk_rows=2)
+    first, second = raw_rows.iloc[:2], raw_rows.iloc[2:]
+    expected_order = tuple(normalize_and_coerce(first).invalid_type_masks)
+    path = workspace.path
+    try:
+        workspace.append_chunk(first, normalize_and_coerce(first))
+        workspace.append_chunk(second, normalize_and_coerce(second))
+        workspace.finish()
+        with workspace.dq_session() as db:
+            assert db.execute("PRAGMA temp_store").fetchone()[0] == 2
+            assert db.execute("SELECT schema_version FROM workspace_meta").fetchone()[0] == 3
+            assert tuple(row[0] for row in db.execute(
+                "SELECT column_name FROM dq_mask_order ORDER BY ordinal"
+            )) == expected_order
+            assert db.execute("SELECT COUNT(*) FROM dq_work").fetchone()[0] == len(raw_rows)
+            indexes = {row[0] for row in db.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'index'"
+            )}
+            assert {"dq_event_order", "dq_peer_order", "dq_work_order_id"} <= indexes
+    finally:
+        workspace.close()
+    reopened = ScratchWorkspace.open_existing(
+        path, root=tmp_path, run_id=run_id,
+        archive_identity="archive/test.csv", archive_sha256="a" * 64,
+        archive_size_bytes=10, chunk_rows=2,
+    )
+    try:
+        assert tuple(next(reopened.iter_chunks())[1].invalid_type_masks) == expected_order
+    finally:
+        reopened.close()
+
+
+def test_old_dq_scratch_schema_rejected_without_deletion(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace, run_id = _create(tmp_path, monkeypatch)
+    path = workspace.path
+    workspace.close()
+    with sqlite3.connect(path) as db:
+        db.execute("UPDATE workspace_meta SET schema_version = 2")
+    with pytest.raises(ETLTechnicalError) as caught:
+        ScratchWorkspace.open_existing(
+            path, root=tmp_path, run_id=run_id,
+            archive_identity="archive/test.csv", archive_sha256="a" * 64,
+            archive_size_bytes=10,
+        )
+    assert caught.value.code == "SCRATCH_OPEN_FAILED"
+    assert path.exists()
+
+
+def test_later_chunk_mask_order_change_rolls_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, raw_rows: pd.DataFrame,
+) -> None:
+    workspace, _ = _create(tmp_path, monkeypatch, chunk_rows=2)
+    first, second = raw_rows.iloc[:2], raw_rows.iloc[2:]
+    try:
+        workspace.append_chunk(first, normalize_and_coerce(first))
+        normalized = normalize_and_coerce(second)
+        reordered = CoercionResult(
+            normalized.dataframe,
+            dict(reversed(tuple(normalized.invalid_type_masks.items()))),
+        )
+        with pytest.raises(ValueError, match="order changed"):
+            workspace.append_chunk(second, reordered)
+        assert workspace.row_count == len(first)
+        assert workspace._connection.execute("SELECT COUNT(*) FROM dq_work").fetchone()[0] == len(first)
+    finally:
+        workspace.close()
+
+
+def test_dq_session_rejects_foreign_sidecar_before_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, raw_rows: pd.DataFrame,
+) -> None:
+    workspace, _ = _create(tmp_path, monkeypatch)
+    workspace.append_chunk(raw_rows, normalize_and_coerce(raw_rows))
+    workspace.finish()
+    sidecar = Path(str(workspace.path) + "-journal")
+    sidecar.write_bytes(b"foreign")
+    original_acl = spool._acl
+
+    def deny_sidecar(path: Path, **kwargs: object) -> None:
+        if path == sidecar:
+            raise ETLTechnicalError("SCRATCH_ACL_UNSAFE", "Sidecar ACL is unsafe")
+
+    monkeypatch.setattr(spool, "_acl", deny_sidecar)
+    try:
+        with pytest.raises(ETLTechnicalError) as caught:
+            with workspace.dq_session(write=True) as db:
+                db.execute("UPDATE dq_meta SET state = 'PROCESSING'")
+        assert caught.value.code == "SCRATCH_ACL_UNSAFE"
+        assert sidecar.read_bytes() == b"foreign"
+    finally:
+        sidecar.unlink()
+        monkeypatch.setattr(spool, "_acl", original_acl)
+        workspace.close()
+
+
+def test_dq_session_rejects_file_backed_sqlite_temp_store(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, raw_rows: pd.DataFrame,
+) -> None:
+    workspace, _ = _create(tmp_path, monkeypatch)
+    try:
+        workspace.append_chunk(raw_rows, normalize_and_coerce(raw_rows))
+        workspace.finish()
+        workspace._connection.execute("PRAGMA temp_store=FILE")
+        with pytest.raises(ETLTechnicalError) as caught:
+            with workspace.dq_session(write=True):
+                pass
+        assert caught.value.code == "SCRATCH_TEMP_UNSAFE"
+        assert workspace._connection.execute("SELECT state FROM dq_meta").fetchone()[0] == "EMPTY"
     finally:
         workspace.close()
 
