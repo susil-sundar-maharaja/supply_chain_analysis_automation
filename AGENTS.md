@@ -30,6 +30,8 @@ Read in this order:
 7. `DESIGN.md` only when dashboard or UI work is relevant
 8. Relevant source code, migrations, and tests for the current milestone
 
+Also read `MEMORY.md` for concise project context and `BATCH_OPTIMIZATION_PLAN.md` for current milestone status; read `RULES.md` for engineering rules as listed above. After verified milestones, propose updates to `MEMORY.md` for approval; preserve prior decisions unless explicitly approved.
+
 Current source code and migrations describe the actual implemented state. The canonical PRD defines approved product requirements, `RULES.md` defines engineering policy, and `ARCHITECTURE.md` defines system integration boundaries. `MILESTONES.md` is historical context only and must never override current source, migrations, or canonical requirements. If these sources conflict, stop after inspection and report the conflict instead of guessing.
 
 ## Required Workflow
