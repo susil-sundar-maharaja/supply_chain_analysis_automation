@@ -6,6 +6,8 @@ This module has no production caller. The archived CSV remains the recovery sour
 from __future__ import annotations
 
 import ctypes
+import errno
+import sys
 from ctypes import wintypes
 from contextlib import contextmanager
 from functools import lru_cache
@@ -177,8 +179,110 @@ def _safe_component(path: Path) -> None:
             raise ETLTechnicalError("SCRATCH_PATH_INVALID", "Scratch path contains a reparse point")
 
 
+def _linux_verify_mount(path: Path) -> None:
+    """Allow only local filesystems with Linux permission and ACL semantics."""
+    try:
+        probe = path
+        while not probe.exists():
+            if probe == probe.parent:
+                raise OSError("No existing scratch ancestor")
+            probe = probe.parent
+        selected = None
+        with open("/proc/self/mountinfo", encoding="utf-8") as mounts:
+            for line in mounts:
+                left, right = line.rstrip("\n").split(" - ", 1)
+                fields, details = left.split(), right.split()
+                mount = fields[4]
+                for escape, char in ((r"\040", " "), (r"\011", "\t"),
+                                     (r"\012", "\n"), (r"\134", chr(92))):
+                    mount = mount.replace(escape, char)
+                mount_path = Path(mount)
+                if probe == mount_path or probe.is_relative_to(mount_path):
+                    if selected is None or len(mount_path.parts) > len(selected[0].parts):
+                        selected = (mount_path, fields[5].split(","), details[0], details[2].split(","))
+        if selected is None or selected[2] not in {"ext4", "xfs", "btrfs"}:
+            raise ETLTechnicalError("SCRATCH_VOLUME_UNSAFE", "Scratch filesystem is unsupported")
+        if ("rw" not in selected[1] or "ro" in selected[1] or "ro" in selected[3]
+                or "noacl" in selected[1] or "noacl" in selected[3]):
+            raise ETLTechnicalError("SCRATCH_VOLUME_UNSAFE", "Scratch filesystem is not writable")
+    except ETLTechnicalError:
+        raise
+    except (OSError, ValueError, IndexError) as exc:
+        raise ETLTechnicalError("SCRATCH_VOLUME_UNSAFE", "Scratch mount cannot be verified") from exc
+
+
+def _linux_open_checked(path: Path, action: str) -> int:
+    """Walk without following links and verify each descriptor and its directory entry."""
+    if not path.is_absolute() or ".." in path.parts:
+        raise ETLTechnicalError("SCRATCH_PATH_INVALID", "Scratch path is not absolute and safe")
+    flags = os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK
+    directory_flags = flags | os.O_DIRECTORY
+    fd = -1
+    try:
+        fd = os.open("/", directory_flags)
+        parts = path.parts[1:]
+        for index in range(len(parts) + 1):
+            info = os.fstat(fd)
+            final = index == len(parts)
+            parent = not final or action == "parent"
+            is_dir = stat.S_ISDIR(info.st_mode)
+            if not (is_dir or (final and stat.S_ISREG(info.st_mode))):
+                raise ETLTechnicalError("SCRATCH_PATH_INVALID", "Scratch entry has an unsafe type")
+            if parent:
+                if not is_dir or info.st_uid not in {0, os.geteuid()} or info.st_mode & 0o022:
+                    raise ETLTechnicalError("SCRATCH_ACL_UNSAFE", "Scratch parent ownership or permissions are unsafe")
+            elif (info.st_uid != os.geteuid() or
+                  stat.S_IMODE(info.st_mode) != (0o700 if is_dir else 0o600)):
+                raise ETLTechnicalError("SCRATCH_ACL_UNSAFE", "Scratch ownership or permissions are unsafe")
+            if not is_dir and info.st_nlink != 1:
+                raise ETLTechnicalError("SCRATCH_PATH_INVALID", "Scratch file has multiple hard links")
+            for name in ("system.posix_acl_access", "system.posix_acl_default"):
+                try:
+                    os.getxattr(fd, name)
+                except OSError as exc:
+                    if exc.errno != errno.ENODATA:
+                        raise ETLTechnicalError("SCRATCH_ACL_UNAVAILABLE", "Scratch ACL cannot be verified") from exc
+                else:
+                    raise ETLTechnicalError("SCRATCH_ACL_UNSAFE", "Extended scratch ACL is not permitted")
+            if final:
+                return fd
+            child = parts[index]
+            before = os.stat(child, dir_fd=fd, follow_symlinks=False)
+            if stat.S_ISLNK(before.st_mode):
+                raise ETLTechnicalError("SCRATCH_PATH_INVALID", "Scratch path contains a symbolic link")
+            next_fd = os.open(child, flags if index == len(parts) - 1 else directory_flags, dir_fd=fd)
+            opened = os.fstat(next_fd)
+            if (before.st_dev, before.st_ino) != (opened.st_dev, opened.st_ino):
+                os.close(next_fd)
+                raise ETLTechnicalError("SCRATCH_IDENTITY_MISMATCH", "Scratch path changed while opening")
+            os.close(fd)
+            fd = next_fd
+    except ETLTechnicalError:
+        if fd >= 0:
+            os.close(fd)
+        raise
+    except OSError as exc:
+        if fd >= 0:
+            os.close(fd)
+        raise ETLTechnicalError("SCRATCH_ACL_UNAVAILABLE", "Scratch security cannot be verified") from exc
+
+
+def _linux_acl(path: Path, action: str) -> None:
+    fd = _linux_open_checked(path, action)
+    try:
+        opened = os.fstat(fd)
+        current = path.lstat()
+        if (opened.st_dev, opened.st_ino) != (current.st_dev, current.st_ino):
+            raise ETLTechnicalError("SCRATCH_IDENTITY_MISMATCH", "Scratch path changed during verification")
+    finally:
+        os.close(fd)
+
+
 def _verify_ntfs(path: Path) -> None:
     """Require local NTFS so Windows ACL and ownership checks have expected semantics."""
+    if sys.platform == "linux":
+        _linux_verify_mount(path)
+        return
     if os.name != "nt" or not path.drive or str(path.anchor).startswith("\\\\"):
         raise ETLTechnicalError("SCRATCH_VOLUME_UNSAFE", "Scratch requires a local NTFS volume")
     filesystem = ctypes.create_unicode_buffer(32)
@@ -505,8 +609,8 @@ def _acl(
     secure: bool = False, parent: bool = False,
 ) -> None:
     """Verify every trust boundary in-process; secure only new directories."""
-    if os.name != "nt":
-        raise ETLTechnicalError("SCRATCH_ACL_UNAVAILABLE", "Windows ACLs are required")
+    if os.name != "nt" and sys.platform != "linux":
+        raise ETLTechnicalError("SCRATCH_ACL_UNAVAILABLE", "Scratch security is unavailable on this platform")
     if isinstance(path, Path):
         checks = ((path, "secure" if secure else ("parent" if parent else "verify")),)
     else:
@@ -518,15 +622,18 @@ def _acl(
     for target, _ in checks:
         _safe_component(target)
     for target, action in checks:
-        if action == "secure":
-            _secure_new_directory(target)
-        _verify_acl_handle(target, "verify" if action == "secure" else action)
+        if sys.platform == "linux":
+            _linux_acl(target, "verify" if action == "secure" else action)
+        else:
+            if action == "secure":
+                _secure_new_directory(target)
+            _verify_acl_handle(target, "verify" if action == "secure" else action)
 
 
 def _prepare_root(root: Path) -> Path:
     """Create only new private directories; never adjust an existing ACL."""
-    if os.name != "nt":
-        raise ETLTechnicalError("SCRATCH_ACL_UNAVAILABLE", "Windows ACLs are required")
+    if os.name != "nt" and sys.platform != "linux":
+        raise ETLTechnicalError("SCRATCH_ACL_UNAVAILABLE", "Scratch security is unavailable on this platform")
     root = Path(root)
     _safe_component(root)
     _verify_ntfs(root)
@@ -537,7 +644,7 @@ def _prepare_root(root: Path) -> Path:
     for folder in folders:
         _safe_component(folder)
         try:
-            folder.mkdir()
+            folder.mkdir(mode=0o700 if sys.platform == "linux" else 0o777)
         except FileExistsError:
             if not folder.is_dir():
                 raise ETLTechnicalError("SCRATCH_PATH_INVALID", "Scratch path is not a directory")
@@ -644,6 +751,45 @@ def _verify_security_tree(path: Path) -> tuple[int, int]:
     return next((device, inode) for name, device, inode in before if name == str(path))
 
 
+def _linux_discard_verified(path: Path, identity: tuple[int, int]) -> None:
+    """Remove checked entries relative to verified directory descriptors."""
+    _acl(path.parent.parent)
+    _acl(path.parent)
+    flags = os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW
+    root_fd = os.open(path.parent.parent, flags | os.O_DIRECTORY)
+    run_fd = -1
+    try:
+        run_fd = os.open(path.parent.name, flags | os.O_DIRECTORY, dir_fd=root_fd)
+        run_info = os.fstat(run_fd)
+        actual_run = path.parent.lstat()
+        if (run_info.st_dev, run_info.st_ino) != (actual_run.st_dev, actual_run.st_ino):
+            raise ETLTechnicalError("SCRATCH_IDENTITY_MISMATCH", "Scratch directory changed during cleanup")
+        for entry in _workspace_entries(path):
+            _acl(entry)
+            entry_fd = os.open(entry.name, flags | os.O_NONBLOCK, dir_fd=run_fd)
+            try:
+                opened = os.fstat(entry_fd)
+                current = os.stat(entry.name, dir_fd=run_fd, follow_symlinks=False)
+                entry_identity = (opened.st_dev, opened.st_ino)
+                if entry_identity != (current.st_dev, current.st_ino):
+                    raise ETLTechnicalError("SCRATCH_IDENTITY_MISMATCH", "Scratch entry changed during cleanup")
+                if entry == path and entry_identity != identity:
+                    raise ETLTechnicalError("SCRATCH_IDENTITY_MISMATCH", "Scratch file changed during cleanup")
+                os.unlink(entry.name, dir_fd=run_fd)
+            finally:
+                os.close(entry_fd)
+        current_run = os.stat(path.parent.name, dir_fd=root_fd, follow_symlinks=False)
+        if (run_info.st_dev, run_info.st_ino) != (current_run.st_dev, current_run.st_ino):
+            raise ETLTechnicalError("SCRATCH_IDENTITY_MISMATCH", "Scratch directory changed during cleanup")
+        os.rmdir(path.parent.name, dir_fd=root_fd)
+    except OSError as exc:
+        raise ETLTechnicalError("SCRATCH_PATH_INVALID", "Scratch cleanup could not be verified") from exc
+    finally:
+        if run_fd >= 0:
+            os.close(run_fd)
+        os.close(root_fd)
+
+
 class ScratchWorkspace:
     """One disposable SQLite workspace with chunk-atomic writes and bounded reads."""
 
@@ -674,15 +820,21 @@ class ScratchWorkspace:
         _require_free(root, max(_MIN_FREE_BYTES, archive_size_bytes * 4))
         run_dir = root / f"{run_id}-{uuid4().hex}"
         try:
-            run_dir.mkdir()
+            run_dir.mkdir(mode=0o700 if sys.platform == "linux" else 0o777)
             _acl(run_dir, secure=True)
             _acl(run_dir)
             path = run_dir / "workspace.sqlite3"
             descriptor = os.open(path, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)
-            os.close(descriptor)
+            try:
+                created = os.fstat(descriptor)
+                created_identity = (created.st_dev, created.st_ino)
+            finally:
+                os.close(descriptor)
             _acl(path)
             _verify_workspace_files(path)
             connection = sqlite3.connect(path, isolation_level=None, timeout=5)
+            if sys.platform == "linux" and _verify_security_tree(path) != created_identity:
+                raise ETLTechnicalError("SCRATCH_IDENTITY_MISMATCH", "Scratch file changed before SQLite access")
             connection.execute("PRAGMA journal_mode=DELETE")
             connection.execute("PRAGMA cache_size=-2048")
             connection.execute("PRAGMA mmap_size=0")
@@ -1250,6 +1402,9 @@ class ScratchWorkspace:
             raise ETLTechnicalError("SCRATCH_IDENTITY_MISMATCH", "Scratch file changed before cleanup")
         self.close()
         _verify_workspace_files(self.path)
+        if sys.platform == "linux":
+            _linux_discard_verified(self.path, self._file_identity)
+            return
         for suffix in _SIDECARS:
             sidecar = Path(str(self.path) + suffix)
             if sidecar.exists():
