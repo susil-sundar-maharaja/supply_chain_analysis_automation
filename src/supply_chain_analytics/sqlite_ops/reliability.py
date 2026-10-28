@@ -1,8 +1,8 @@
 """Opt-in SQLite worker ownership, WAL durability and bounded restart recovery.
 
 The kernel lock, not a PID or timestamp, grants ownership. No AI provider is
-called, and no SQL write transaction spans external work. Defaults/watcher stay
-unchanged; every application worker must enter SQLiteWorker before processing.
+called here, and no SQL write transaction spans external work. The application
+default remains unchanged; SQLite automation enters SQLiteWorker before intake.
 """
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ import hashlib
 import os
 import sqlite3
 import time
+from threading import RLock
 from uuid import UUID, uuid4
 from typing import TypeVar
 
@@ -56,6 +57,7 @@ class WorkerLease:
     def __init__(self, store: SQLiteOperationalStore, *, allow_missing: bool = False) -> None:
         self.store, self.allow_missing = store, allow_missing
         self.fd = None
+        self._mutex = RLock()
         self.pid, self.token = os.getpid(), uuid4().hex
         self.lock_root = store.root.parent / 'worker-ownership'
         key = hashlib.sha256(str(store.path).encode()).hexdigest()
@@ -118,6 +120,12 @@ class WorkerLease:
             raise
 
     def assert_owned(self) -> None:
+        # Intake and automation threads share one lease descriptor. Serialize
+        # seeks/reads (and Windows byte locking) to avoid false ownership loss.
+        with self._mutex:
+            self._assert_owned()
+
+    def _assert_owned(self) -> None:
         require(self.fd is not None and os.getpid() == self.pid, 'Worker lease is inactive or inherited')
         spool._safe_component(self.path)
         spool._acl(self.path)

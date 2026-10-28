@@ -179,15 +179,28 @@ def create_observer(settings: Settings) -> BaseObserver:
     return Observer()
 
 
+def create_watcher(settings: Settings) -> tuple[FolderWatcher, Any]:
+    """Build one selected backend; never initialize storage or fall back."""
+    if settings.application_backend == "sqlite":
+        if settings.sqlite_journal_mode != "WAL":
+            raise ValueError("SQLite automation requires WAL journal policy")
+        from supply_chain_analytics.sqlite_ops.configuration import configured_store
+        from supply_chain_analytics.sqlite_ops.orchestration import SQLitePipelineWorker
+        from supply_chain_analytics.sqlite_ops.ingestion import SQLiteIngestionRepository
+        from supply_chain_analytics.sqlite_ops.intake import SQLiteIngestionService
+        worker = SQLitePipelineWorker(configured_store(settings), settings)
+        return FolderWatcher(settings,
+            SQLiteIngestionService(settings, SQLiteIngestionRepository(worker.store)),
+            pipeline_worker=worker), None
+    engine = create_database_engine(settings)
+    return FolderWatcher(settings, IngestionService(settings, IngestionRepository(engine)),
+        pipeline_worker=PipelineWorker(engine, settings)), engine
+
+
 def main() -> int:
     settings = get_settings()
     configure_logging(settings)
-    engine = create_database_engine(settings)
-    watcher = FolderWatcher(
-        settings,
-        IngestionService(settings, IngestionRepository(engine)),
-        pipeline_worker=PipelineWorker(engine, settings),
-    )
+    watcher, engine = create_watcher(settings)
     stop_requested = Event()
 
     def request_stop(_signum: int, _frame: Any) -> None:
@@ -209,7 +222,8 @@ def main() -> int:
         pass
     finally:
         watcher.stop()
-        engine.dispose()
+        if engine is not None:
+            engine.dispose()
         LOGGER.info(
             "stage=watcher source=folder outcome=stopped",
             extra={"run_id": "-"},

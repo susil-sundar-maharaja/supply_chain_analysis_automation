@@ -5,6 +5,7 @@ from __future__ import annotations
 from functools import lru_cache
 import logging
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -27,6 +28,21 @@ class Settings(BaseSettings):
         case_sensitive=False,
         populate_by_name=True,
     )
+
+    application_backend: Literal["postgresql", "sqlite"] = Field(
+        default="postgresql", validation_alias="SCA_BACKEND"
+    )
+    sqlite_path: Path | None = Field(default=None, validation_alias="SCA_SQLITE_PATH")
+    sqlite_root: Path | None = Field(default=None, validation_alias="SCA_SQLITE_ROOT")
+    sqlite_scratch_root: Path | None = Field(default=None, validation_alias="SCA_SQLITE_SCRATCH_ROOT")
+    sqlite_journal_mode: Literal["WAL", "DELETE"] = Field(default="WAL", validation_alias="SCA_SQLITE_JOURNAL_MODE")
+
+    @field_validator("sqlite_path", "sqlite_root", "sqlite_scratch_root")
+    @classmethod
+    def validate_sqlite_path(cls, value: Path | None) -> Path | None:
+        if value is not None and (not value.is_absolute() or ".." in value.parts):
+            raise ValueError("SQLite storage paths must be absolute without traversal")
+        return value
 
     database_url: SecretStr | None = Field(default=None, validation_alias="DATABASE_URL")
     groq_api_key: SecretStr | None = Field(default=None, validation_alias="GROQ_API_KEY")

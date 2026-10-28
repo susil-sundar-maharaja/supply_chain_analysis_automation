@@ -406,7 +406,8 @@ Files: `dashboard/sqlite_backend.py`, `dashboard/queries.py`,
 
 ### S5-E3 — AI SQLite wiring
 
-**Status:** VERIFIED / APPROVED FOR COMMIT. Closeout authorized on 2026-10-29.
+**Status:** VERIFIED / COMMITTED as `7fc5726` on 2026-10-29.
+Closeout authorized on 2026-10-29.
 Reviewed the eight approved files and reran focused SQLite AI/dashboard and offline
 generation tests: **177 passed, 0 failed, 0 skipped**. The initial sandbox-only
 attempt had 35 fixture setup errors (read-only home mount) and 142 passes; the
@@ -472,17 +473,123 @@ changes. The existing `sqlite_ops/ai.py` lifecycle repository is reused intact.
 - PostgreSQL and socket connections are blocked by an external test runner.
   Fixtures use private disposable home directories and child-only umask 022 to
   exercise existing ownership/ancestor-permission checks without weakening them.
-  No real Groq request, API credit use, PostgreSQL test, 100K processing, S5-F
-  implementation, default cutover, S5-E3 commit or push is authorized/performed.
+  At the original E3 verification, no real Groq request, API credit use,
+  PostgreSQL test, 100K processing, S5-F implementation, default cutover, commit
+  or push occurred. The subsequent scoped E3 commit is recorded above.
 
-### S5-F — Small-data acceptance and default cutover (PENDING)
+### S5-F1 — SQLite application integration
 
-Verify folder-to-dashboard SQLite operation, all tables/views/KPIs, DQ/lineage,
-idempotency, restart, backup/restore, controlled reader/writer contention and
-mocked AI outcomes. These are future SQLite acceptance tests, not continuation of
-S3-B PostgreSQL experiments. Switch the application default only after approval;
-never silently fall back to a PostgreSQL DATABASE_URL. Review setup and existing
-architecture documentation. No deletion of PostgreSQL assets is implied.
+**Status:** CLOSED / VERIFIED; commit authorized on 2026-10-29.
+Closeout reran the complete application acceptance: **12 passed, 0 failed,
+0 skipped** (38.69 s), with PostgreSQL/network access blocked and mocked AI.
+The commit contains exactly the eleven F1 files below; unrelated work is preserved.
+Defaults are unchanged in this F1 commit; F2 is separately authorized.
+
+**Files:** `config/settings.py`, `dashboard/sqlite_backend.py`,
+`ingestion/folder_watcher.py`, `ingestion/service.py`,
+`sqlite_ops/configuration.py`, `sqlite_ops/intake.py`,
+`sqlite_ops/orchestration.py`, `sqlite_ops/processing.py`,
+`sqlite_ops/reliability.py`, `tests/sqlite_storage/test_application.py`, and this
+existing plan. Unrelated line-ending edits, S3-B files and requirements.txt stay
+preserved. No schema, dependency, production KPI formula or provider changes.
+
+- One explicit `SCA_BACKEND=sqlite` setting routes both the normal watcher CLI
+  and all eight Streamlit pages to the same permanent SQLite configuration.
+  PostgreSQL remains the application default; there is no fallback or dual write.
+  Existing explicit `SCA_DASHBOARD_*` configuration remains compatible when the
+  application backend is not explicitly selected. Settings read environment or
+  the existing `.env` file. No PostgreSQL engine is constructed on SQLite startup.
+- Intake uses the existing M3 stabilization, checksum, archive and duplicate
+  registration flow. A SQLite-only adapter creates new private archive folders
+  and files using existing security guards; unsafe existing ACLs fail closed.
+  The application loader now resolves the real intake `archive/` prefix through
+  the same M4 resolver as recovery, preserving stored lineage and source hashes.
+- The real folder watcher uses its existing bounded notification queues and
+  startup scans. The SQLite automation adapter reuses M9 sweeps and AI completion
+  policy, with the S5-D kernel lease replacing PostgreSQL advisory locking. Intake
+  and processing transactions share that lease. Shared descriptor ownership
+  checks are serialized so simultaneous intake/automation reads cannot disturb
+  each other's file offsets. WAL/FULL durability and bounded busy policy remain.
+- The unchanged bounded M4 processor and atomic twelve-table M5 loader retain
+  the 5,000-row source ceiling and 128-row internal maximum, global DQ, quarantine,
+  duplicate checks, checkpoint fingerprints, lineage and idempotent replay.
+  KPI readiness calls the existing SQLite M6 service; optional automatic AI uses
+  the existing M8 service and persisted lifecycle. Ambiguous AI outcomes retain
+  analytics and require review without automatic provider replay.
+- New small-fixture acceptance covers real polling arrival/startup scan, CSV to
+  all twelve business and six operational tables, all twenty KPI result entries,
+  every actual Streamlit page, mocked manual insight generation/history, content
+  duplicates, rejected files/batches, quarantines, fresh database reopen, recovery
+  at registration/validation/M4/M5 boundaries, exact replay without new evidence,
+  competing worker refusal, online backup and restore/replay into new storage.
+  Initial acceptance: **11 passed, 0 failed, 0 skipped**. Final focused
+  integration/component run: **129 passed, 0 failed, 0 skipped** (155.70 s);
+  separate shared dotenv/path validation: **1 passed, 0 failed, 0 skipped**.
+  One broader offline regression: **626 passed, 0 failed, 9 skipped** in
+  387.40 s. Selection: all permanent SQLite tests, POC loader/KPI/precision,
+  dashboard/KPI contracts, bounded ETL/checkpoint/DQ/scratch/Linux security,
+  offline AI foundation/generation and mocked shared M9 orchestration contracts.
+  All nine skips are Windows ACL integration on Linux. Existing formula/filter/
+  chart/DQ/security tests provide complementary regression coverage; no 100K
+  processing is included. PostgreSQL and socket connections were forbidden by
+  the external runner; Groq inference was mocked. Real private-root/ACL guards
+  ran outside the sandbox's read-only home mount, without weakening them.
+
+- Initial integration failures exposed the real intake-prefix mismatch and a
+  concurrent shared-descriptor ownership-check race. Both were corrected within
+  F1; recovery and complete application tests passed afterward. Test-only errors
+  (selecting Run History before pressing the AI button and a missing pre-replay
+  snapshot variable) were corrected without relaxing application contracts.
+
+**Explicit local startup (opt-in; defaults unchanged):** Use an absolute private
+local state parent outside the repository. Configure these variables identically
+for the watcher and dashboard (environment or `.env`):
+
+```text
+SCA_BACKEND=sqlite
+SCA_SQLITE_PATH=<private-state>/database/application.sqlite
+SCA_SQLITE_ROOT=<private-state>/database
+SCA_SQLITE_SCRATCH_ROOT=<private-state>/scratch
+ETL_SCRATCH_FOLDER=<private-state>/scratch
+SCA_SQLITE_JOURNAL_MODE=WAL
+AUTOMATIC_AI_GENERATION=false
+```
+
+Choose private, separate inbox/archive/rejected directories using the existing
+`INPUT_FOLDER`, `ARCHIVE_FOLDER`, and `REJECTED_FOLDER` settings. Existing insecure
+roots are rejected, never silently repaired. Initialize once with the project
+venv Python and the existing operator CLI:
+
+```text
+python -m supply_chain_analytics.database.sqlite_storage initialize <absolute-db-path> --root <absolute-database-root> --scratch-root <absolute-scratch-root>
+python -m supply_chain_analytics.ingestion.folder_watcher
+python -m streamlit run src/supply_chain_analytics/dashboard/app.py
+```
+
+Initialization exclusively creates storage. Start the watcher before opening the
+WAL dashboard; the worker validates schema and activates WAL under its lease.
+Ordinary application startup never initializes or replaces a missing/foreign/
+drifted database. The dashboard can reopen a validated WAL database after worker
+shutdown. The unchanged S5-D backup/restore APIs preserve separate private backup
+storage, raw-archive/checkpoint audit and restore exclusively into new storage.
+A Groq key is optional for analytics and saved history; acceptance tests mock the
+provider and forbid PostgreSQL and network connections.
+
+- Syntax compilation and whitespace checks passed (the Git check accounts for
+  preserved pre-existing CRLF changes). The Git index is empty. No F1 commit or
+  push was made; only the eight approved E3 files were committed as `7fc5726`.
+- No remaining F1 implementation blocker was found. Small-data end-to-end
+  acceptance is ready for S5-F2 review. The application default is still
+  PostgreSQL; Windows execution, live-provider operation, 100K resource acceptance
+  and the separate quarantine-denominator business-policy decision remain open.
+
+### S5-F2 — Default cutover (PENDING; NOT AUTHORIZED)
+
+Review S5-F1 acceptance before changing the default and aligning existing setup,
+architecture and product documents. No default change or deletion of legacy
+PostgreSQL assets belongs to F1. Windows execution, live provider operation,
+production-scale resource measurements, cloud hosting and the existing
+quarantine-denominator business-policy gate remain outside this acceptance.
 
 ### S6 — Performance verification and optimization (PENDING; NOT AUTHORIZED)
 
@@ -503,10 +610,10 @@ archive/replay or transfer plan; changing a backend setting alone loses visibili
 of those new records. The unresolved quarantine-denominator policy remains open;
 do not change production validation rules as part of foundation work.
 
-Advance one approved stage at a time. S5-A through S5-E2 are closed and
-committed. Current authorization implements and verifies S5-E3 on disposable
-SQLite files and leaves it uncommitted. No PostgreSQL connections/database tests,
-100K run, default cutover or push is included. S5-F and S6 retain their own gates.
+Advance one approved stage at a time. S5-A through S5-E3 are closed and
+committed. Current authorization implements and verifies S5-F1 on disposable
+SQLite files and leaves F1 uncommitted. No PostgreSQL connections/database tests,
+100K run, default cutover or push is included. S5-F2 and S6 retain their own gates.
 
 ## Historical plans below — superseded where they conflict with the decision above
 

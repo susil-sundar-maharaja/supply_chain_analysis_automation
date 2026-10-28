@@ -406,6 +406,10 @@ class IngestionService:
         self._copy_to_canonical_archive(source, final, checksum, expected_size)
         return final, identity
 
+    def _archive_output(self, path: Path):
+        """Open a new archive temporary file; backend may require private ACLs."""
+        return path.open("xb")
+
     def _copy_to_canonical_archive(
         self, source: Path, final: Path, checksum: str, expected_size: int
     ) -> None:
@@ -417,7 +421,7 @@ class IngestionService:
         try:
             digest = hashlib.sha256()
             size = 0
-            with source.open("rb") as input_file, temporary.open("xb") as output_file:
+            with source.open("rb") as input_file, self._archive_output(temporary) as output_file:
                 while chunk := input_file.read(1024 * 1024):
                     output_file.write(chunk)
                     digest.update(chunk)

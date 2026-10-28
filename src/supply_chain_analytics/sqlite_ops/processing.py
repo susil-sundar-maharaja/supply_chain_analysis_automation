@@ -1,4 +1,4 @@
-"""Opt-in bounded SQLite M4/M5 processing; application routing is unchanged.
+"""Bounded SQLite M4/M5 processing for the explicitly selected SQLite application.
 
 M4 commits through SQLiteETLRepository before business loading begins. M5 reuses
 S2's reviewed mapping/staging/merge algorithms on the permanent S5-A connection,
@@ -56,6 +56,7 @@ class SQLiteBusinessLoader:
     """Atomic permanent M5 adapter around the validated POC business algorithms."""
     def __init__(self, store: SQLiteOperationalStore, settings: Settings) -> None:
         self.store = store
+        self.settings = settings
         self.repository = SQLiteETLRepository(store)
         # Reuse POC mapping/completeness checks, archive checks and scalar codecs.
         # Its prototype-specific load() is intentionally not used on this schema.
@@ -68,7 +69,9 @@ class SQLiteBusinessLoader:
             raise LoadContractError('ETL_RESULT_NOT_READY', 'M5 requires a balanced loadable M4 handoff')
         source = PrototypeSource(handoff.etl_input.archived_path, handoff.etl_input.checksum_sha256,
                                  handoff.etl_input.file_size_bytes)
-        archive = self.contract._archive(source)
+        # Application intake persists an archive/ prefix; use the M4 resolver
+        # shared with restart rather than the prototype-relative path contract.
+        archive = ETLPipeline(self.settings, self.repository)._resolve_archive_path(source.archive_identity)
         _safe_component(archive)
         self.contract._verify_archive(archive, source)
         if (stream_accepted_digest(handoff.iter_accepted_chunks()) != handoff.checkpoint.accepted_sha256 or
@@ -115,7 +118,7 @@ class SQLiteBusinessLoader:
 
 
 class SQLiteBatchProcessor:
-    """Explicit API for an already registered archived CSV. No watcher/default switch.
+    """Process a registered archived CSV, including SQLite automation handoffs.
 
     Source chunks have the existing configurable 5,000-row ceiling. The existing
     pipeline retains its conservative 128-row internal maximum and 64-KiB logical
