@@ -158,7 +158,7 @@ class SQLiteETLRepository:
     def _quarantine_inputs(result, batch):
         return result.iter_quarantines() if batch else iter(result.quarantined_records)
 
-    def _verify(self, db, result, *, batch):
+    def _verify(self, db, result, *, batch, allow_loaded=False):
         source, checkpoint, run = self._header(db, result.ingestion_run_id)
         if checkpoint is None:
             raise ETLRecoveryError('CHECKPOINT_MISSING', 'M4 checkpoint is missing')
@@ -174,7 +174,9 @@ class SQLiteETLRepository:
             quarantined_row_count=m.quarantined_rows, duplicate_row_count=m.removed_duplicate_rows,
             warning_count=m.warning_count, error_count=m.error_count)
         expected_status = 'REJECTED' if result.batch_status == BatchStatus.REJECTED else 'TRANSFORMING'
-        if run['status'] != expected_status or any(run[key] != value for key, value in expected_counts.items()):
+        valid_state = run['status'] == expected_status or (allow_loaded and
+            expected_status == 'TRANSFORMING' and run['status'] in {'ANALYTICS_READY','AI_PENDING','COMPLETED'})
+        if not valid_state or any(run[key] != value for key, value in expected_counts.items()):
             raise ETLRecoveryError('RUN_COUNTS_MISMATCH', 'Persisted run counts/state differ')
         for kind, fields, generated in (
             ('quarantine', QUARANTINE_FIELDS, (quarantine_record(q) for q in self._quarantine_inputs(result, batch))),
@@ -186,9 +188,9 @@ class SQLiteETLRepository:
         if self._evidence_hash(db, result.ingestion_run_id) != result.checkpoint.dq_sha256:
             raise ETLRecoveryError('DQ_EVIDENCE_MISMATCH', 'Persisted DQ fingerprint differs')
 
-    def verify_batch_recovery(self, result: BatchHandoff) -> None:
+    def verify_batch_recovery(self, result: BatchHandoff, *, allow_loaded: bool = False) -> None:
         with self.store.transaction() as db:
-            self._verify(db, result, batch=True)
+            self._verify(db, result, batch=True, allow_loaded=allow_loaded)
 
     def persist_result(self, result: ETLResult) -> None:
         self._persist(result, batch=False)

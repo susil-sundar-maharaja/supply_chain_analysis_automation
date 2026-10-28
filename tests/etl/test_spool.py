@@ -272,7 +272,7 @@ def test_dq_schema_and_mask_order_survive_reopen(
         workspace.append_chunk(second, normalize_and_coerce(second))
         workspace.finish()
         with workspace.dq_session() as db:
-            assert db.execute("PRAGMA temp_store").fetchone()[0] == 2
+            assert db.execute("PRAGMA temp_store").fetchone()[0] == 1
             assert db.execute("SELECT schema_version FROM workspace_meta").fetchone()[0] == 4
             assert tuple(row[0] for row in db.execute(
                 "SELECT column_name FROM dq_mask_order ORDER BY ordinal"
@@ -362,14 +362,14 @@ def test_dq_session_rejects_foreign_sidecar_before_write(
         workspace.close()
 
 
-def test_dq_session_rejects_file_backed_sqlite_temp_store(
+def test_dq_session_rejects_unbounded_memory_sqlite_temp_store(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, raw_rows: pd.DataFrame,
 ) -> None:
     workspace, _ = _create(tmp_path, monkeypatch)
     try:
         workspace.append_chunk(raw_rows, normalize_and_coerce(raw_rows))
         workspace.finish()
-        workspace._connection.execute("PRAGMA temp_store=FILE")
+        workspace._connection.execute("PRAGMA temp_store=MEMORY")
         with pytest.raises(ETLTechnicalError) as caught:
             with workspace.dq_session(write=True):
                 pass

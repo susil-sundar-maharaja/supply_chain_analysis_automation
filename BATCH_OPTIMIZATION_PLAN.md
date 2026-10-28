@@ -63,7 +63,9 @@ committed. No application routing/default change was included.
 
 ### S5-B — Durable operational repositories
 
-**Status:** IMPLEMENTED AND OFFLINE VERIFIED; UNCOMMITTED, awaiting review.
+**Status:** VERIFIED AND COMMITTED. The 225-test acceptance suite was rerun
+successfully before commit `763cb3dbe6b0f6c7ce61b255979cc37d143128ec`; only
+the approved seven S5-B files were committed.
 New opt-in `sqlite_ops/store.py`, `ingestion.py`, `etl.py` and `ai.py` use the
 S5-A secure existing-database API. Short read snapshots and immediate write
 transactions cover the six operational tables; no schema or default changes.
@@ -88,19 +90,83 @@ transactions cover the six operational tables; no schema or default changes.
   new repository tests blocked PostgreSQL and network connections. Syntax and
   whitespace checks passed. No PostgreSQL test or 100K run was performed.
 
-S5-C through S5-F remain pending. Worker routing, business loading, bounded ETL,
-backup/coordination and dashboard/AI evidence integration require those stages.
-Windows and production-scale memory/performance were not reverified. No S5-B
-commit or push is authorized by this implementation stage.
+S5-C is separately authorized below. Worker routing, backup/coordination and
+dashboard/AI evidence integration still require later stages. Windows and
+production-scale memory/performance were not reverified. Nothing was pushed.
 
-### S5-C — Bounded ETL and loading (PENDING)
+### S5-C — Bounded ETL and loading
 
-Integrate the existing disk-backed global DQ and bounded handoff. Target at most
-5,000 source rows per outer batch, retaining smaller internal/byte-bounded reads.
-Never concatenate a complete accepted dataset or accumulate all events/row IDs.
-Preserve whole-run duplicates, conflicts, enrichment, rollups and exact IQR rules.
-Commit all 12 business merges plus analytics-ready status atomically. Measure
-sorts, temporary tables and caches rather than equating chunking with bounded RAM.
+**Status:** IMPLEMENTED AND OFFLINE VERIFIED; UNCOMMITTED, awaiting review.
+Uncommitted changes: new `sqlite_ops/processing.py` and
+`tests/sqlite_storage/test_processing.py`; bounded scratch configuration/reader
+changes in `etl/spool.py` and `tests/etl/test_spool.py`; explicit completed-run
+verification support in `sqlite_ops/etl.py`; this existing plan.
+
+- `SQLiteBatchProcessor(store, settings).process(run_id)` is an explicit API for
+  a registered immutable archive. It reuses `BatchETLPipeline` and S5-B operational
+  repositories. Application defaults, the watcher and the PostgreSQL worker are
+  unchanged. No PostgreSQL pipeline execution or business-rule rewrite is added.
+- Source-row configuration defaults to a 5,000-row ceiling. Actual internal reads
+  retain the existing maximum of 128 rows (or a smaller configured batch), with a
+  separate 64-KiB logical-record preflight before pandas. This is not a claim that
+  the implementation currently materializes 5,000-row frames.
+- Whole-run duplicates, conflicts, master mappings, order rollups and IQR remain
+  in the existing indexed scratch evaluator. Native event generation/order and
+  canonical accepted/DQ bytes are unchanged. Per-chunk sets/dictionaries stay
+  chunk-scoped; there is no whole-run accepted-frame concatenation, complete
+  source-row set or Python quarantine-ID map on this processing path.
+- Scratch now requires `temp_store=FILE`, retaining DELETE journals, the 2-MiB
+  cache and disabled mmap. The temporary-storage guard rejects switching to
+  unbounded memory mode; existing ownership/ACL/link/sidecar guards remain.
+  Canonical checkpoint reads yield one payload at a time rather than potentially
+  buffering 256 records of up to 4 MiB each. SQL handles global sorting/indexing.
+- M4 commits checkpoint, DQ, quarantine, reconciliation and status through the
+  S5-B repository BEFORE M5 starts. M5 checks the durable evidence again inside
+  its own immediate transaction, then reuses the POC staging, scalar mapping,
+  validation, classification, merge and reconciliation helpers. Its
+  prototype-specific `load()` and `prototype_runs` table are not used.
+- Permanent M5 temporary staging remains file-backed, with a 2-MiB temp cache
+  in addition to S5-A's 4-MiB main-cache setting. All 12 business merges and the
+  final ANALYTICS_READY status commit together. Batching bounds materialization,
+  not transaction atomicity: there is still one M5 business transaction per run.
+- Replay rebuilds bounded M4 evidence from the archive and validates the actual
+  completed status explicitly; it never falsifies the persisted state to bypass
+  native TRANSFORMING-only recovery. Replay compares staged business values and
+  returns without merging or altering completed metadata. Missing/changed facts
+  and incompatible inputs fail closed. M5 failure rolls back business rows and
+  status while leaving the committed M4 checkpoint/evidence available for retry.
+- Cleanup removes only the current invocation's verified owned scratch. Native
+  reconstruction errors that already closed a scratch file retain it for later
+  verified review rather than performing unsafe cleanup. No stale-directory
+  sweep, worker coordination or backup implementation is included.
+
+**Checkpoint compatibility:** editing `spool.py` changes the existing v2 source
+fingerprint. Previously persisted incompatible v2 identities must be refused,
+not rewritten or automatically reinterpreted. The permanent schema remains at
+revision 1, and M5 preserves the native checkpoint rows/IDs/timestamps exactly.
+The new bounded processor refuses legacy v1 recovery rather than falling back to
+full-frame ETL. A separately reviewed compatibility decision is required for any
+older in-flight runs; their existing implementations and archives remain intact.
+
+**Verification:** 22 new processing cases passed, including a 143-row
+multi-batch fixture, cross-boundary raw/canonical duplicates, quarantine,
+legacy-oracle DQ/hash equivalence across batch sizes, a 61-peer global IQR case,
+all 12 tables, cross-run enrichment, missing-fact rejection, strict checkpoint
+compatibility, M4-before-M5 visibility, partial-merge/final-status rollback,
+same-run no-op replay, byte-bound rejection before M4 and single-payload checkpoint
+streaming. Final combined SQLite/storage/POC/offline AI and shared batch/DQ/
+checkpoint/Linux-security regression run: **320 passed, 0 failed, 9 skipped**.
+All nine skips are Windows ACL integration tests on Linux. PostgreSQL connection
+APIs and network access were blocked; no database comparisons or 100K run occurred.
+Real private filesystem guards remained enabled for the processing tests.
+Syntax, whitespace and final file-scope checks passed. S5-C remains uncommitted;
+S5-D and later work remain pending separate approval.
+
+**Limits:** configured cache sizes do not bound total Python/SQLite process RSS.
+The actual 8-GB-laptop and 100K memory/time/disk targets remain unmeasured. SQLite
+can still use bounded sorter buffers before spilling; temp disk capacity and
+Windows behavior need their approved later verification. No 100K run, default
+cutover, S5-D work or S5-C commit is included.
 
 ### S5-D — Recovery, writer coordination and backups (PENDING)
 
@@ -146,9 +212,9 @@ of those new records. The unresolved quarantine-denominator policy remains open;
 do not change production validation rules as part of foundation work.
 
 Advance one approved stage at a time. Current authorization closed and committed
-S5-A, then implemented and offline-verified S5-B on disposable SQLite files.
-No PostgreSQL connections/tests, 100K run, S5-B commit, push or S5-C-and-later work
-is included. Subsequent stages retain their own implementation and verification gates.
+S5-B, then implemented S5-C with offline verification on disposable SQLite files.
+No PostgreSQL connections or database tests, 100K run, S5-C commit, push or S5-D
+and later implementation is included. Subsequent stages retain their own gates.
 
 ## Historical plans below — superseded where they conflict with the decision above
 

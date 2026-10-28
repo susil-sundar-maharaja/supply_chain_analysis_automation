@@ -1,6 +1,7 @@
-"""Inactive O2-A chunk reader and disposable, run-owned SQLite workspace.
+"""Bounded CSV reader and disposable, run-owned SQLite workspace.
 
-This module has no production caller. The archived CSV remains the recovery source.
+Used by the opt-in SQLite processor; application defaults remain unchanged.
+The archived CSV remains the recovery source.
 """
 
 from __future__ import annotations
@@ -838,9 +839,9 @@ class ScratchWorkspace:
             connection.execute("PRAGMA journal_mode=DELETE")
             connection.execute("PRAGMA cache_size=-2048")
             connection.execute("PRAGMA mmap_size=0")
-            connection.execute("PRAGMA temp_store=MEMORY")
-            if connection.execute("PRAGMA temp_store").fetchone()[0] != 2:
-                raise ETLTechnicalError("SCRATCH_TEMP_UNSAFE", "SQLite memory temp store is unavailable")
+            connection.execute("PRAGMA temp_store=FILE")
+            if connection.execute("PRAGMA temp_store").fetchone()[0] != 1:
+                raise ETLTechnicalError("SCRATCH_TEMP_UNSAFE", "SQLite file-backed temp store is unavailable")
             connection.execute("PRAGMA foreign_keys=ON")
             connection.executescript(
                 "CREATE TABLE workspace_meta ("
@@ -947,9 +948,9 @@ class ScratchWorkspace:
             connection = sqlite3.connect(path.as_uri() + "?mode=rw", uri=True, isolation_level=None)
             connection.execute("PRAGMA cache_size=-2048")
             connection.execute("PRAGMA mmap_size=0")
-            connection.execute("PRAGMA temp_store=MEMORY")
-            if connection.execute("PRAGMA temp_store").fetchone()[0] != 2:
-                raise ETLTechnicalError("SCRATCH_TEMP_UNSAFE", "SQLite memory temp store is unavailable")
+            connection.execute("PRAGMA temp_store=FILE")
+            if connection.execute("PRAGMA temp_store").fetchone()[0] != 1:
+                raise ETLTechnicalError("SCRATCH_TEMP_UNSAFE", "SQLite file-backed temp store is unavailable")
             connection.execute("PRAGMA foreign_keys=ON")
             workspace = cls(path, connection, chunk_rows)
             if workspace._file_identity != verified_identity:
@@ -1301,8 +1302,8 @@ class ScratchWorkspace:
         if self._closed or self.state != "COMPLETE":
             raise ETLTechnicalError("SCRATCH_STATE_INVALID", "DQ requires complete scratch input")
         self._verify_files()
-        if self._connection.execute("PRAGMA temp_store").fetchone()[0] != 2:
-            raise ETLTechnicalError("SCRATCH_TEMP_UNSAFE", "SQLite memory temp store changed")
+        if self._connection.execute("PRAGMA temp_store").fetchone()[0] != 1:
+            raise ETLTechnicalError("SCRATCH_TEMP_UNSAFE", "SQLite file-backed temp store changed")
         if self._connection.execute("PRAGMA journal_mode").fetchone()[0].lower() != "delete":
             raise ETLTechnicalError("SCRATCH_JOURNAL_UNSAFE", "Scratch journal mode changed")
         if write:
@@ -1375,9 +1376,10 @@ class ScratchWorkspace:
                 "WHERE record_kind = ? ORDER BY record_kind, canonical_bytes, sequence_id",
                 (kind,),
             )
-            while page := cursor.fetchmany(256):
-                for (value,) in page:
-                    yield bytes(value)
+            # One canonical payload at a time: a 256-record page could otherwise
+            # retain up to 1 GiB at the 4-MiB per-record safety limit.
+            for (value,) in cursor:
+                yield bytes(value)
 
     def _verify_files(self) -> None:
         if _verify_security_tree(self.path) != self._file_identity:
