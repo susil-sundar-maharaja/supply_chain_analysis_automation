@@ -265,7 +265,8 @@ and S6 remain pending.
 
 ### S5-E1 — Persistent SQLite KPI integration
 
-**Status:** VERIFIED; approved S5-E1 closeout commit. Implementation: `sqlite_ops/kpi.py`,
+**Status:** VERIFIED AND COMMITTED as
+`7588b2254645615b9d93e38fbf455084401b2f8b`. Implementation: `sqlite_ops/kpi.py`,
 `tests/sqlite_storage/test_kpi.py`, test-package marker
 `tests/sqlite_storage/__init__.py`, and this existing plan.
 
@@ -334,11 +335,72 @@ long-history latency, memory peak or 8-GB-laptop performance claim is made.
 Existing Decimal calculation behavior and explicit analytical-view integer-
 overflow rejection remain; no blanket comparison tolerance is added.
 
-### S5-E2 — Dashboard SQLite wiring (PENDING; NOT AUTHORIZED)
+### S5-E2 — Dashboard SQLite wiring
 
-Connect presentation, bounded operational/freshness/filter queries and cache
-invalidation to the reviewed SQLite contracts. Preserve existing KPI formulas and
-response contracts. No default cutover is implied by S5-E1.
+**Status:** IMPLEMENTED AND OFFLINE VERIFIED; UNCOMMITTED, awaiting review.
+User authorized autonomous inspection, implementation and verification, with no
+S5-E2 commit or push. Files: `dashboard/sqlite_backend.py`, `dashboard/queries.py`,
+`dashboard/app.py`, `dashboard/pages/ai_insights.py`,
+`tests/sqlite_storage/test_dashboard.py`, and this existing plan.
+
+- Explicit opt-in: set `SCA_DASHBOARD_BACKEND=sqlite` and supply absolute
+  `SCA_DASHBOARD_SQLITE_PATH`, `SCA_DASHBOARD_SQLITE_ROOT`, and
+  `SCA_DASHBOARD_SQLITE_SCRATCH_ROOT`. Optional
+  `SCA_DASHBOARD_SQLITE_JOURNAL_MODE` defaults to `DELETE`; select `WAL` for a
+  database already managed by the S5-D worker. The supplied journal policy must
+  match existing storage. Existing security, ownership, schema-version, catalog
+  and identity checks apply. Missing/incompatible storage fails closed with safe
+  UI errors; the dashboard never initializes, upgrades or changes journal mode.
+  Unset backend still selects PostgreSQL; invalid selection fails closed.
+- One secure read transaction covers the complete Streamlit render, including
+  sidebar freshness/options and page KPIs, comparisons, trends, breakdowns, DQ and
+  history. KPI calls borrow that connection through the reviewed permanent KPI
+  service without modifying any formula. Context variables isolate sessions;
+  stop/rerun/error always closes the snapshot. Individual query calls outside a
+  render own a short snapshot. A committed WAL writer cannot mix generations
+  within a rendered page; the next rerun sees the newly committed state.
+- SQLite queries bypass PostgreSQL TTL caches before cache lookup. SQLite query
+  results are not retained between renders, so every interaction/Refresh reopens
+  and validates storage and reads newly committed data, including operational-only
+  changes. No mtime/status heuristic, shared connection cache, cross-backend cache
+  entry or full-dataset Python cache is used. This conservative policy trades
+  repeat reads for correctness; no latency or 100K/RAM performance claim is made.
+- All eight navigation entries and existing business charts, domain-safe filters,
+  20 KPI/result contracts, weekly/monthly trends and previous-period comparisons
+  remain. SQLite operational queries use bound parameters, explicit safe field
+  allowlists, SQL aggregates and bounded outputs: 1,000 dimension options, 100
+  history/rule/reason rows and at most 500 recent DQ events. UUID and UTC timestamp
+  results retain the presentation contract; raw payloads, paths and free-text
+  failure details are omitted. KPI fact scans retain bounded cursor pages and
+  existing breakdown limits. PostgreSQL implementation is preserved.
+- AI Insights stays in navigation and explicitly reports that SQLite AI is not
+  yet available, without invoking PostgreSQL history or providers. Generation,
+  history integration and shared AI evidence remain exclusively S5-E3 work.
+- Focused verification: **89 passed, 0 failed, 0 skipped**. Includes real
+  Streamlit navigation through all eight pages, filter Apply/Reset, empty and
+  missing-storage UI, a real processor followed by a rerun of the same session,
+  persistence/reopen, safe DQ/history contracts, output caps, injection-safe
+  filtering, all 20 KPIs, comparisons, both trend intervals and WAL interleaving.
+  Two initial new-test mistakes were corrected (custom cards use subheaders;
+  registration while a WAL worker is active must use its WAL-configured store).
+  No product/security behavior was changed to satisfy those tests.
+- One executed broader regression: **411 passed, 0 failed, 9 skipped** in
+  273.93 seconds. Selection: permanent SQLite storage/repositories/processing/
+  reliability/KPI/dashboard, POC loader/KPI/precision, offline dashboard and KPI
+  contracts, batch checkpoint/pipeline/DQ, scratch and Linux security. The nine
+  skips are Windows ACL integration on Linux. PostgreSQL and socket connection
+  APIs were explicitly blocked throughout. A temporary external runner initially
+  stopped at collection with eight import errors because its script directory
+  replaced the project import path; correcting only that runner's import path
+  allowed the complete regression above. No repository import/security policy
+  was changed. Private disposable home directories and child-only umask 022
+  preserve the existing real filesystem-security checks.
+- Syntax and scoped whitespace checks passed. S5-E1 is the only new commit; the
+  Git index is empty. Unrelated edits, unfinished S3-B files and requirements.txt
+  remain outside this stage. No PostgreSQL tests/connections, provider requests,
+  100K run, default cutover or push occurred. S5-E3 is ready for its separately
+  authorized implementation; S5-E2 has no remaining implementation blocker.
+  Windows execution and long-history/RAM/latency measurements remain unverified.
 
 ### S5-E3 — AI SQLite wiring (PENDING; NOT AUTHORIZED)
 
@@ -376,10 +438,10 @@ archive/replay or transfer plan; changing a backend setting alone loses visibili
 of those new records. The unresolved quarantine-denominator policy remains open;
 do not change production validation rules as part of foundation work.
 
-Advance one approved stage at a time. S5-D is closed and committed; current work
-completes S5-E1 with scoped fixes and offline verification on disposable SQLite
-files. No PostgreSQL connections/database tests, 100K run, S5-E1 commit or push
-is included. S5-E2/E3 and later stages retain their own approval gates.
+Advance one approved stage at a time. S5-D and S5-E1 are closed and committed.
+Current authorization implements and verifies S5-E2 on disposable SQLite files;
+S5-E2 remains uncommitted. No PostgreSQL connections/database tests, 100K run,
+default cutover or push is included. S5-E3 and later stages retain their own gates.
 
 ## Historical plans below — superseded where they conflict with the decision above
 

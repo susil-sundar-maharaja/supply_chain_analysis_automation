@@ -10,6 +10,7 @@ import streamlit as st
 from supply_chain_analytics.ai.models import GenerationStatus
 from supply_chain_analytics.ai.service import GenerationOutcome
 from supply_chain_analytics.dashboard import ai_adapter, queries
+from supply_chain_analytics.dashboard.sqlite_backend import sqlite_selected
 from supply_chain_analytics.dashboard.components import format_timestamp, render_page_header
 from supply_chain_analytics.kpi.models import AnalyticsFilters, KPIContractError
 
@@ -132,6 +133,10 @@ def _render_history(records, run_id, filters) -> None:
 
 
 render_page_header("AI Insights", "Advisory AI analysis · M6 KPIs and saved evidence remain authoritative.")
+if sqlite_selected():
+    st.info("AI insights are not yet available for the SQLite backend.")
+    st.stop()
+
 st.info("AI analysis of the available aggregate data, associated with the selected analytical run.")
 st.caption("AI findings are advisory. Verify suggested checks against authoritative analytics and source records.")
 

@@ -20,6 +20,9 @@ from supply_chain_analytics.kpi import (
 )
 
 
+from supply_chain_analytics.dashboard.sqlite_backend import route_query, sqlite_selected
+
+
 logger = logging.getLogger(__name__)
 RUN_HISTORY_LIMIT = 100
 DQ_EVIDENCE_LIMIT = 100
@@ -27,8 +30,17 @@ ANALYTICS_READY_STATUSES = ("ANALYTICS_READY", "AI_PENDING", "COMPLETED")
 
 
 @st.cache_resource
-def get_engine() -> Engine:
+def _postgres_engine() -> Engine:
     return create_database_engine()
+
+
+def get_engine() -> Engine:
+    if sqlite_selected():
+        raise RuntimeError("PostgreSQL engine is unavailable on the SQLite dashboard path")
+    return _postgres_engine()
+
+
+get_engine.clear = _postgres_engine.clear
 
 
 @st.cache_resource
@@ -56,21 +68,25 @@ def _option_rows(column, label_column=None) -> tuple[tuple[str, str], ...]:
     )
 
 
+@route_query
 @st.cache_data(ttl=300, show_spinner=False)
 def get_plant_options() -> tuple[tuple[str, str], ...]:
     return _option_rows(tables.plants.c.plant_id)
 
 
+@route_query
 @st.cache_data(ttl=300, show_spinner=False)
 def get_warehouse_options() -> tuple[tuple[str, str], ...]:
     return _option_rows(tables.warehouses.c.warehouse_id)
 
 
+@route_query
 @st.cache_data(ttl=300, show_spinner=False)
 def get_customer_options() -> tuple[tuple[str, str], ...]:
     return _option_rows(tables.customers.c.customer_id, tables.customers.c.customer_name)
 
 
+@route_query
 @st.cache_data(ttl=300, show_spinner=False)
 def get_product_category_options() -> tuple[str, ...]:
     rows = _read(
@@ -83,11 +99,13 @@ def get_product_category_options() -> tuple[str, ...]:
     return tuple(str(row["product_category"]) for row in rows)
 
 
+@route_query
 @st.cache_data(ttl=300, show_spinner=False)
 def get_carrier_options() -> tuple[tuple[str, str], ...]:
     return _option_rows(tables.carriers.c.carrier_id, tables.carriers.c.carrier_name)
 
 
+@route_query
 @st.cache_data(ttl=300, show_spinner=False)
 def get_filter_options(page_title: str) -> dict[str, Any]:
     """Read only the dimension options applicable to the active business page."""
@@ -149,51 +167,61 @@ def get_filter_options(page_title: str) -> dict[str, Any]:
     return options
 
 
+@route_query
 @st.cache_data(ttl=60, show_spinner=False)
 def get_executive_kpis(filters: AnalyticsFilters):
     return get_kpi_service().get_executive_kpis(filters)
 
 
+@route_query
 @st.cache_data(ttl=60, show_spinner=False)
 def get_manufacturing_kpis(filters: AnalyticsFilters):
     return get_kpi_service().get_manufacturing_kpis(filters)
 
 
+@route_query
 @st.cache_data(ttl=60, show_spinner=False)
 def get_inventory_kpis(filters: AnalyticsFilters):
     return get_kpi_service().get_inventory_kpis(filters)
 
 
+@route_query
 @st.cache_data(ttl=60, show_spinner=False)
 def get_delivery_freight_kpis(filters: AnalyticsFilters):
     return get_kpi_service().get_delivery_freight_kpis(filters)
 
 
+@route_query
 @st.cache_data(ttl=60, show_spinner=False)
 def get_otif_trend(filters: AnalyticsFilters, interval: TrendInterval):
     return get_kpi_service().get_otif_trend(filters, interval)
 
 
+@route_query
 @st.cache_data(ttl=60, show_spinner=False)
 def get_production_trend(filters: AnalyticsFilters, interval: TrendInterval):
     return get_kpi_service().get_production_trend(filters, interval)
 
 
+@route_query
 @st.cache_data(ttl=60, show_spinner=False)
 def get_stockout_by_warehouse(filters: AnalyticsFilters):
     return get_kpi_service().get_stockout_by_warehouse(filters)
 
 
+@route_query
 @st.cache_data(ttl=60, show_spinner=False)
 def get_freight_by_carrier(filters: AnalyticsFilters):
     return get_kpi_service().get_freight_by_carrier(filters)
 
 
+@route_query
 @st.cache_data(ttl=60, show_spinner=False)
 def get_kpi_breakdown(kpi_key: str, dimension: BreakdownDimension, filters: AnalyticsFilters):
     return get_kpi_service().get_kpi_breakdown(kpi_key, dimension, filters)
 
 
+@route_query
 @st.cache_data(ttl=30, show_spinner=False)
 def get_run_freshness() -> dict[str, Any]:
     runs = tables.ingestion_runs
@@ -235,6 +263,7 @@ def get_run_freshness() -> dict[str, Any]:
     }
 
 
+@route_query
 @st.cache_data(ttl=60, show_spinner=False)
 def get_dq_events_by_severity(run_id: UUID) -> tuple[dict[str, Any], ...]:
     events = tables.data_quality_events
@@ -247,6 +276,7 @@ def get_dq_events_by_severity(run_id: UUID) -> tuple[dict[str, Any], ...]:
     return tuple(dict(row) for row in rows)
 
 
+@route_query
 @st.cache_data(ttl=60, show_spinner=False)
 def get_dq_events_by_rule(run_id: UUID, limit: int = 25) -> tuple[dict[str, Any], ...]:
     events = tables.data_quality_events
@@ -260,6 +290,7 @@ def get_dq_events_by_rule(run_id: UUID, limit: int = 25) -> tuple[dict[str, Any]
     return tuple(dict(row) for row in rows)
 
 
+@route_query
 @st.cache_data(ttl=60, show_spinner=False)
 def get_recent_dq_events(run_id: UUID, limit: int = DQ_EVIDENCE_LIMIT) -> tuple[dict[str, Any], ...]:
     events = tables.data_quality_events
@@ -280,6 +311,7 @@ def get_recent_dq_events(run_id: UUID, limit: int = DQ_EVIDENCE_LIMIT) -> tuple[
     return tuple(dict(row) for row in rows)
 
 
+@route_query
 @st.cache_data(ttl=60, show_spinner=False)
 def get_quarantines_by_reason(run_id: UUID, limit: int = 25) -> tuple[dict[str, Any], ...]:
     quarantines = tables.quarantined_records
@@ -297,6 +329,7 @@ def get_quarantines_by_reason(run_id: UUID, limit: int = 25) -> tuple[dict[str, 
     return tuple(dict(row) for row in rows)
 
 
+@route_query
 @st.cache_data(ttl=60, show_spinner=False)
 def get_run_history(limit: int = RUN_HISTORY_LIMIT) -> tuple[dict[str, Any], ...]:
     runs = tables.ingestion_runs

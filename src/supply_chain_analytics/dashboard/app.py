@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import ExitStack
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -9,6 +10,7 @@ from typing import Any
 import streamlit as st
 
 from supply_chain_analytics.dashboard import queries
+from supply_chain_analytics.dashboard.sqlite_backend import dashboard_snapshot
 from supply_chain_analytics.dashboard.components import (
     format_timestamp,
     present_query_error,
@@ -164,6 +166,17 @@ def main() -> None:
     )
     st.session_state["dashboard_page_title"] = page.title
 
+    with ExitStack() as stack:
+        try:
+            stack.enter_context(dashboard_snapshot())
+        except Exception as exc:
+            queries.log_query_failure("dashboard_storage", exc)
+            render_safe_error(present_query_error(exc))
+            st.stop()
+        _render_dashboard(page)
+
+
+def _render_dashboard(page) -> None:
     with st.sidebar:
         st.title("Supply Chain")
         st.caption("Manufacturing analytics")
