@@ -1,13 +1,16 @@
 """Explicit permanent SQLite initialization/open/upgrade, with no default cutover.
 
 All callers supply an absolute private storage root and a separate scratch root.
-No environment URL is read. DELETE journaling is deliberately retained for this
-foundation; WAL and application coordination belong to the recovery milestone.
+No environment URL is read. Ordinary foundation opens still expect DELETE;
+the opt-in reliability worker explicitly activates and requests WAL.
 """
 from __future__ import annotations
 
 from datetime import datetime, timezone
 import hashlib
+import errno
+import stat
+import sys
 import json
 import os
 from pathlib import Path
@@ -83,7 +86,9 @@ def _checkpoint(version, mask):
         return 0
 
 
-def _configure(db, *, read_only):
+def _configure(db, *, read_only, journal_mode="DELETE", busy_timeout_ms=5000):
+    _require(type(busy_timeout_ms) is int and 0 <= busy_timeout_ms <= 5000, "Invalid busy timeout")
+    _require(journal_mode in {None, "DELETE", "WAL"}, "Unsupported journal policy")
     _require(sqlite3.sqlite_version_info >= (3, 37, 0), 'SQLite 3.37 or newer required')
     _require(db.execute("SELECT json_valid('{}')").fetchone()[0] == 1, 'SQLite JSON support required')
     configure_connection(db)  # Reuses all reviewed POC business validation UDFs.
@@ -93,14 +98,58 @@ def _configure(db, *, read_only):
     ):
         db.create_function(name, arity, function, deterministic=True)
     db.enable_load_extension(False)
-    db.execute('PRAGMA busy_timeout=5000')
+    db.execute(f'PRAGMA busy_timeout={busy_timeout_ms}')
     db.execute('PRAGMA synchronous=FULL')
     db.execute('PRAGMA cache_size=-4096')
     db.execute('PRAGMA temp_store=FILE')
     db.execute('PRAGMA recursive_triggers=ON')
-    _require(db.execute('PRAGMA journal_mode').fetchone()[0] == 'delete', 'Unsupported persistent journal mode')
+    actual = db.execute('PRAGMA journal_mode').fetchone()[0].upper()
+    _require(actual in {'DELETE','WAL'} and (journal_mode is None or actual == journal_mode),
+             'Unsupported persistent journal mode')
+    db.execute('PRAGMA mmap_size=0')
+    db.execute('PRAGMA wal_autocheckpoint=1000')
     _require(db.execute('PRAGMA synchronous').fetchone()[0] == 2, 'Full durability unavailable')
     db.execute(f'PRAGMA query_only={int(read_only)}')
+
+
+def _verify_database_files(path):
+    """Verify live DB files without dropping SQLite's POSIX inode locks.
+
+    Closing any separately opened FD for a locked inode drops all POSIX record
+    locks held by this process on it. Directory handles are safe; file stat and
+    xattr syscalls therefore must NOT open/close the database, WAL or SHM file.
+    """
+    if sys.platform != 'linux':
+        spool._verify_workspace_files(path)
+        return
+    allowed = {path.name, *(path.name + suffix for suffix in ('-journal','-wal','-shm'))}
+    spool._acl(path.parent)
+    found = False
+    with os.scandir(path.parent) as entries:
+        for entry in entries:
+            _require(entry.name in allowed, 'Unexpected permanent database directory entry')
+            target = path.parent / entry.name
+            spool._safe_component(target)
+            try:
+                before = target.lstat()
+                _require(stat.S_ISREG(before.st_mode) and before.st_uid == os.geteuid() and
+                         stat.S_IMODE(before.st_mode) == 0o600 and before.st_nlink == 1,
+                         'Unsafe permanent database file ownership, mode or links')
+                for attribute in ('system.posix_acl_access','system.posix_acl_default'):
+                    try:
+                        os.getxattr(target, attribute, follow_symlinks=False)
+                    except OSError as error:
+                        _require(error.errno == errno.ENODATA, 'Database ACL cannot be verified')
+                    else:
+                        raise SQLiteStorageError('Extended database ACL is not permitted')
+                after = target.lstat()
+                _require((before.st_dev,before.st_ino) == (after.st_dev,after.st_ino),
+                         'Database file changed during security verification')
+                found |= entry.name == path.name
+            except FileNotFoundError:
+                # SQLite may remove a sidecar when its last connection closes.
+                _require(entry.name != path.name, 'Permanent database disappeared')
+    _require(found, 'Permanent database is missing')
 
 
 def _paths(path, root, scratch_root, *, create=False):
@@ -120,8 +169,7 @@ def _paths(path, root, scratch_root, *, create=False):
         spool._acl(root)
     if path.exists():
         _require(path.is_file(), 'Database is not a regular file')
-        spool._acl(path)  # Includes owner, hard-link and extra ACL checks.
-        spool._verify_workspace_files(path)  # Also checks active sidecars.
+        _verify_database_files(path)
     return path
 
 
@@ -155,14 +203,14 @@ def _validate(db, *, expected_revision=None):
     _require(db.execute('PRAGMA foreign_key_check').fetchone() is None, 'Foreign key integrity failed')
 
 
-def _open(path, root, scratch_root, *, read_only=False):
+def _open(path, root, scratch_root, *, read_only=False, journal_mode="DELETE", busy_timeout_ms=5000):
     path = _paths(path, root, scratch_root)
     _require(path.exists(), 'Permanent database is missing; initialize explicitly')
     before = path.stat()
     db = sqlite3.connect(path.as_uri() + ('?mode=ro' if read_only else '?mode=rw'),
                          uri=True, isolation_level=None, timeout=5)
     try:
-        _configure(db, read_only=read_only)
+        _configure(db, read_only=read_only, journal_mode=journal_mode, busy_timeout_ms=busy_timeout_ms)
         after = path.stat()
         _require((before.st_dev, before.st_ino) == (after.st_dev, after.st_ino), 'Database identity changed')
         _paths(path, root, scratch_root)
@@ -172,9 +220,10 @@ def _open(path, root, scratch_root, *, read_only=False):
         raise
 
 
-def open_database(path: Path, *, root: Path, scratch_root: Path, read_only=False):
+def open_database(path: Path, *, root: Path, scratch_root: Path, read_only=False, journal_mode="DELETE", busy_timeout_ms=5000):
     """Open an existing, current schema. Never initialize or upgrade on startup."""
-    db = _open(path, root, scratch_root, read_only=read_only)
+    _require(journal_mode in {"DELETE", "WAL"}, "Explicit journal policy required")
+    db = _open(path, root, scratch_root, read_only=read_only, journal_mode=journal_mode, busy_timeout_ms=busy_timeout_ms)
     try:
         db.execute('BEGIN')
         _validate(db)

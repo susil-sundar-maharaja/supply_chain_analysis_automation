@@ -50,10 +50,13 @@ class SQLiteOperationalStore:
     path: Path
     root: Path
     scratch_root: Path
+    journal_mode: str = "DELETE"
+    busy_timeout_ms: int = 5000
 
     @contextmanager
     def transaction(self, *, write: bool = False) -> Iterator[sqlite3.Connection]:
-        db = open_database(self.path, root=self.root, scratch_root=self.scratch_root, read_only=not write)
+        db = open_database(self.path, root=self.root, scratch_root=self.scratch_root, read_only=not write,
+                           journal_mode=self.journal_mode, busy_timeout_ms=self.busy_timeout_ms)
         db.row_factory = sqlite3.Row
         try:
             db.execute('BEGIN IMMEDIATE' if write else 'BEGIN')

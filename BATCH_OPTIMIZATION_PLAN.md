@@ -90,14 +90,17 @@ transactions cover the six operational tables; no schema or default changes.
   new repository tests blocked PostgreSQL and network connections. Syntax and
   whitespace checks passed. No PostgreSQL test or 100K run was performed.
 
-S5-C is separately authorized below. Worker routing, backup/coordination and
-dashboard/AI evidence integration still require later stages. Windows and
-production-scale memory/performance were not reverified. Nothing was pushed.
+S5-C is closed below; S5-D adds opt-in reliability APIs. Application worker routing
+and dashboard/AI evidence integration remain pending. Windows and production-scale
+memory/performance were not reverified. Nothing was pushed.
 
 ### S5-C — Bounded ETL and loading
 
-**Status:** IMPLEMENTED AND OFFLINE VERIFIED; UNCOMMITTED, awaiting review.
-Uncommitted changes: new `sqlite_ops/processing.py` and
+**Status:** VERIFIED AND COMMITTED as
+`182660ce385a5b1710773573c81d9cc5bb5374df`. Only the six approved S5-C
+files were included after rerunning acceptance (320 passed, 9 Windows-only skips)
+and reviewing the staged diff and whitespace checks.
+Implementation: new `sqlite_ops/processing.py` and
 `tests/sqlite_storage/test_processing.py`; bounded scratch configuration/reader
 changes in `etl/spool.py` and `tests/etl/test_spool.py`; explicit completed-run
 verification support in `sqlite_ops/etl.py`; this existing plan.
@@ -159,22 +162,102 @@ checkpoint/Linux-security regression run: **320 passed, 0 failed, 9 skipped**.
 All nine skips are Windows ACL integration tests on Linux. PostgreSQL connection
 APIs and network access were blocked; no database comparisons or 100K run occurred.
 Real private filesystem guards remained enabled for the processing tests.
-Syntax, whitespace and final file-scope checks passed. S5-C remains uncommitted;
-S5-D and later work remain pending separate approval.
+Syntax, whitespace and final file-scope checks passed. S5-C is committed; its
+checkpoint and business rules remain unchanged by S5-D.
 
 **Limits:** configured cache sizes do not bound total Python/SQLite process RSS.
 The actual 8-GB-laptop and 100K memory/time/disk targets remain unmeasured. SQLite
 can still use bounded sorter buffers before spilling; temp disk capacity and
 Windows behavior need their approved later verification. No 100K run, default
-cutover, S5-D work or S5-C commit is included.
+cutover or performance acceptance is included in S5-C.
 
-### S5-D — Recovery, writer coordination and backups (PENDING)
+### S5-D — Recovery, writer coordination and backups
 
-Implement SQLite-native startup recovery, an OS-backed worker ownership lock,
-transactional claims, narrow busy retries and consistent read snapshots. Review
-WAL separately from scratch's DELETE policy, retaining full durability and secure
-sidecars. Add consistent SQLite backup plus archive identities and verified
-restore. Ambiguous external AI outcomes require manual review, never blind replay.
+**Status:** IMPLEMENTED AND OFFLINE VERIFIED; UNCOMMITTED, awaiting review.
+Explicit APIs only: `sqlite_ops/reliability.py`, `sqlite_ops/backup.py`, journal and
+wait parameters in `sqlite_ops/store.py`/`database/sqlite_storage.py`, and
+`tests/sqlite_storage/test_reliability.py`. No schema revision, default routing,
+watcher, KPI formula, PostgreSQL or AI-provider behavior changes.
+
+- `SQLiteWorker(store, settings)` validates existing storage/schema and acquires a
+  nonblocking OS lock before activating WAL. A private sibling ownership directory
+  keeps database directories restricted to native SQLite files. Persistent lock
+  metadata binds the database device/inode, process and random ownership token;
+  the kernel lock grants ownership, not a PID or lease-clock assumption. Lock files
+  are never unlinked. Every leased transaction verifies ownership before opening
+  and before commit. Process death releases the OS lock; replaced or tampered
+  metadata fails closed. All application writers must use this API when routed in
+  a later stage; it cannot prevent arbitrary clients from bypassing the lease.
+- Worker connections explicitly require WAL, synchronous FULL, 250-ms busy waits,
+  a 1,000-page autocheckpoint, bounded caches, disabled mmap and file-backed temp.
+  Ordinary foundation connections still default to DELETE and refuse an unexpected
+  WAL file. Scratch remains DELETE. Only SQLITE_BUSY/SQLITE_LOCKED cause retry of
+  the complete idempotent operation, at most three attempts with 20-ms pauses.
+  There is no unbounded retry or automatic database initialization/upgrade.
+- Linux permanent-file security checks now use stat/xattr and directory descriptors
+  instead of separately opening SQLite-managed database/WAL/SHM files. Closing an
+  unrelated descriptor for a SQLite-locked inode releases the process's POSIX
+  record locks; cross-process reader tests exposed this defect. Private ownership,
+  mode, ACL, hard-link, path, file-identity and directory-entry checks remain.
+- Recovery uses short immediate transactional claims and keyset pages of at most
+  64 runs, with an explicit per-sweep limit. It verifies immutable archive bytes,
+  native v2 source/settings/mask identities, persisted ordered DQ and checkpoints.
+  Incompatible v1/v2 or altered inputs are refused without rewriting evidence.
+  M4 durability and atomic all-table M5 loading are reused from S5-C; completed
+  replay is read/verify-only and rejects missing facts. Interrupted VALIDATING,
+  committed M4 and interrupted/uncommitted M5 can recover without duplicate DQ or
+  data. Known incompatible/ambiguous states are reported for manual review.
+  AI_PENDING remains unresolved for operator review; no provider call is issued.
+  File hashing and external work hold no database write transaction. This API does
+  not add an AI orchestration path or run a provider inside a transaction.
+- `create_backup(worker, root)` uses SQLite's backup API on an open WAL database,
+  copying 128 pages per step with a deadline (30 seconds by default; maximum 120).
+  Private UUID bundles contain a standalone DELETE-journal database in a dedicated
+  subdirectory and an atomically published, fsynced small checksum manifest. Schema,
+  migration history, catalog, integrity and FKs are verified. Every archive and v2
+  checkpoint is audited; completed business loads are verified through bounded
+  replay and TEMP staging against an actual mode=ro database URI. No live database
+  is backed up by ordinary file copying. Failed bundles have no complete manifest
+  and are retained for review.
+- `restore_backup(bundle, new_store, settings)` verifies checksum, current schema,
+  archive/checkpoint evidence and business consistency BEFORE creating a target.
+  It exclusively creates a new file under a worker lock in an empty private root,
+  performs backup-API restore and repeats integrity/recovery verification. Existing
+  databases are never overwritten; restoration cannot share an active database
+  directory. Restored storage is standalone DELETE until explicitly opened by the
+  worker. Raw archived CSVs are external immutable inputs: retain/back up that
+  archive root separately; the bundle verifies but does not embed those files.
+- Owned scratch is discarded only through S5-C's verified cleanup. Stale or already
+  closed artifacts from killed/failed processes remain for verified review, not an
+  unsafe sweep. A failed restore may retain its exclusively created partial target
+  for diagnosis; it is never silently replaced or accepted as valid storage.
+
+**Verification:** combined SQLite/storage/POC/offline AI and shared batch/DQ/
+checkpoint/Linux-security regressions returned **345 passed, 0 failed, 9 skipped**
+(all skips are Windows ACL integration on Linux). After final backup/ownership
+guard additions, the complete SQLite storage suite returned **102 passed,
+0 failed, 0 skipped**, including **27 reliability cases**. Syntax, whitespace and
+file-scope checks passed; the Git index is empty. Tests use disposable SQLite
+files only, real Linux private-path guards, no PostgreSQL connections or external
+requests. Fresh
+subprocesses synchronize at M4/M5 boundaries; process termination tests check
+recovery and preservation of checkpoint/DQ IDs and timestamps. Other cases cover
+WAL/FULL settings, writer contention, ownership fencing, reader snapshot isolation,
+completed replay, AI ambiguity, backup while open, verified restore and rejection
+of damaged schema/data/checkpoints/archives, missing checkpoints even with empty
+DQ evidence, inherited-lock release and unsafe paths. A successfully committed M5
+is replayed from a fresh process with no state changes, and a live child worker
+blocks a competing parent worker. All 19 unrelated line-ending-only changes, the
+pre-existing S3-B files and requirements.txt remain intact; nothing was pushed.
+
+**Limits:** Windows lock/ACL behavior and actual power-loss durability are not
+verified on this Linux host. FULL/WAL durability still depends on OS/storage fsync
+and locking guarantees; network/shared storage is not supported by this design.
+WAL autocheckpoint is a trigger, not a hard size cap: long readers can pin WAL
+frames. Backup copying is bounded by a deadline; full archive/recovery auditing is
+streamed and memory-bounded but scales with retained history. No total-RSS, 100K,
+long-history or laptop performance claim is made. Application default cutover and
+worker wiring remain for later approval. S5-E/F and S6 remain pending.
 
 ### S5-E — KPI, dashboard and AI integration (PENDING)
 
@@ -212,9 +295,9 @@ of those new records. The unresolved quarantine-denominator policy remains open;
 do not change production validation rules as part of foundation work.
 
 Advance one approved stage at a time. Current authorization closed and committed
-S5-B, then implemented S5-C with offline verification on disposable SQLite files.
-No PostgreSQL connections or database tests, 100K run, S5-C commit, push or S5-D
-and later implementation is included. Subsequent stages retain their own gates.
+S5-C, then implemented S5-D with offline verification on disposable SQLite files.
+No PostgreSQL connections/database tests, 100K run, S5-D commit or push is included.
+S5-E and later stages retain their own gates.
 
 ## Historical plans below — superseded where they conflict with the decision above
 
