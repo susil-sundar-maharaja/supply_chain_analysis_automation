@@ -57,13 +57,41 @@ simulated future registered revision on a nonempty database and transactional
 rollback on migration failure; only revision 1 ships. Syntax and whitespace
 checks passed. Windows was not reverified. The application default, repositories,
 worker, dashboard and AI remain unchanged.
-No S5-B through S5-F activation is included.
+S5-A closeout was reverified with 47 passing SQLite tests and committed as
+`e063b34ebbd77188e32acf51ad77d1d72f6187e6`. Only its four approved files were
+committed. No application routing/default change was included.
 
-### S5-B — Durable operational repositories (PENDING)
+### S5-B — Durable operational repositories
 
-Port file/run registration, checksum/source identity, ordered DQ/quarantine and
-checkpoint persistence. Commit M4 evidence/counts/status atomically. Stream
-recovery verification; preserve v1/v2 identity and explicit compatibility policy.
+**Status:** IMPLEMENTED AND OFFLINE VERIFIED; UNCOMMITTED, awaiting review.
+New opt-in `sqlite_ops/store.py`, `ingestion.py`, `etl.py` and `ai.py` use the
+S5-A secure existing-database API. Short read snapshots and immediate write
+transactions cover the six operational tables; no schema or default changes.
+
+- Ingestion: file/run registration, checksum/size/path validation, source identity,
+  canonical-content duplicate receipts, immutable run/file identity on retries,
+  status updates and reopening. Archive-byte verification and filesystem intake
+  remain with the existing ingestion/ETL components, not a second CSV processor.
+- M4: native v1/v2 handoff validation; atomic checkpoint, quarantine, ordered DQ,
+  reconciliation and terminal rejection persistence; exact canonical fingerprints;
+  disk-backed quarantine-ID linkage; snapshot recovery and idempotent retries.
+  Canonical evidence sorting is SQLite-backed with file-backed temporary storage.
+  The legacy v1 handoff remains full-frame; S5-C bounded production ETL is not
+  activated or claimed. Repository tests exercise the existing evaluators only.
+- AI: existing typed records and policy helpers; readiness and identity checks,
+  unique pending claims, success reuse, manual retry/expiry, filtered-variant
+  limit, safe failure classification, token usage and automatic ambiguous-outcome
+  protection. No provider calls or KPI/evidence assembly integration is included.
+- Verification: 29 SQLite repository integration/regression cases passed. With
+  S5-A foundation, reused SQLite POC and offline AI contracts, final run returned
+  **225 passed, 0 failed, 0 skipped**. Real private-path guards remained active;
+  new repository tests blocked PostgreSQL and network connections. Syntax and
+  whitespace checks passed. No PostgreSQL test or 100K run was performed.
+
+S5-C through S5-F remain pending. Worker routing, business loading, bounded ETL,
+backup/coordination and dashboard/AI evidence integration require those stages.
+Windows and production-scale memory/performance were not reverified. No S5-B
+commit or push is authorized by this implementation stage.
 
 ### S5-C — Bounded ETL and loading (PENDING)
 
@@ -117,10 +145,10 @@ archive/replay or transfer plan; changing a backend setting alone loses visibili
 of those new records. The unresolved quarantine-denominator policy remains open;
 do not change production validation rules as part of foundation work.
 
-Advance one approved stage at a time. Current authorization combines S5-A
-implementation with focused offline verification on disposable SQLite files.
-No PostgreSQL connections/tests, 100K run, commit, push or next-stage work is
-included. Subsequent stages retain their own implementation and verification gates.
+Advance one approved stage at a time. Current authorization closed and committed
+S5-A, then implemented and offline-verified S5-B on disposable SQLite files.
+No PostgreSQL connections/tests, 100K run, S5-B commit, push or S5-C-and-later work
+is included. Subsequent stages retain their own implementation and verification gates.
 
 ## Historical plans below — superseded where they conflict with the decision above
 
