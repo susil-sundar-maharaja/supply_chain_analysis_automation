@@ -1,5 +1,129 @@
 # Batch Optimization Master Plan
 
+
+## Approved SQLite migration — current authority (2026-10-28)
+
+The user approved SQLite as the permanent primary database for the single-user
+application on an 8 GB RAM Linux laptop. This decision supersedes the evaluation
+and PostgreSQL-authoritative directions retained below as historical context.
+Further PostgreSQL comparisons, S3-B restart/concurrency work, PostgreSQL setup
+and troubleshooting are stopped. PostgreSQL code, migrations and databases stay
+intact as the rollback baseline; no default cutover is authorized by S5-A alone.
+
+- Verified small-data baseline supplied by the user: zero SQLite/PostgreSQL
+  mismatches across 12 business tables, 20 KPIs, DQ and lineage; scoped calculated
+  KPI precision policy; 116 prior regression tests; commit
+  `896254e92d46eba79048ce022c0a8f111e7fcb70`.
+- S3-B1 offline results are separate from that baseline. Its attempted live run
+  stopped before suite creation; no live reliability acceptance is claimed.
+  Preserve its uncommitted files. No additional S3-B work is authorized.
+- Preserve immutable CSV archives, business rules, exact stored decimals/counts,
+  source ordering, DQ and lineage. Keep derived KPI comparison precision scoped;
+  it is not a blanket storage tolerance or a new production rounding rule.
+- Existing documents still contain PostgreSQL authority statements. This approved
+  migration direction controls current work; broader documentation alignment is
+  deferred to its reviewed stage. Do not create another planning document.
+
+### S5-A — Persistent SQLite foundation
+
+**Scope:** secure, explicit permanent storage; 12 business tables, six operational
+tables, four analytical views and independent migration metadata. Reuse reviewed
+POC codecs and freeze copied business DDL in immutable SQLite revision 1, changing
+only prototype run FKs to permanent ingestion runs. Preserve PostgreSQL history.
+
+**Implementation:** `database/sqlite_schema.py` and `database/sqlite_storage.py`.
+Explicit initialize/open/upgrade APIs and operator CLI; application-ID and schema
+revision gates; atomic migration with SQL digest/history and catalog-drift checks;
+exclusive file creation; no implicit missing-file creation or startup upgrade;
+private local roots, owner/ACL/link/sidecar checks and disjoint scratch storage.
+Every connection installs validation functions, enables FKs, disables extension
+loading, bounds busy waits/cache, uses file-backed temporary storage, DELETE
+journaling and synchronous FULL. Operational UTC timestamps use canonical UTC
+microsecond text; source wall-clock timestamps retain the POC business contract.
+
+Revision 1 is the first permanent schema. Current-version explicit upgrades are
+idempotent; a marked, empty revision-0 initialization failure can be resumed.
+Foreign/unversioned data, newer versions, drift and unsupported targets fail
+closed. Future schema changes require a new reviewed migration; no downgrade or
+conversion of PostgreSQL/prototype files is implemented. Failed initialization
+retains its owned artifact for diagnosis, never deletes it automatically.
+
+**Status:** IMPLEMENTED AND OFFLINE VERIFIED. Focused permanent-storage tests:
+24 passed, zero failed/skipped. Reused SQLite POC schema/loader/KPI regressions:
+23 passed, zero failed/skipped (47 distinct tests total). Real Linux security
+checks ran outside the sandbox under private disposable state directories; /tmp
+was rejected by the unchanged ancestor-permission guard. Upgrade tests include a
+simulated future registered revision on a nonempty database and transactional
+rollback on migration failure; only revision 1 ships. Syntax and whitespace
+checks passed. Windows was not reverified. The application default, repositories,
+worker, dashboard and AI remain unchanged.
+No S5-B through S5-F activation is included.
+
+### S5-B — Durable operational repositories (PENDING)
+
+Port file/run registration, checksum/source identity, ordered DQ/quarantine and
+checkpoint persistence. Commit M4 evidence/counts/status atomically. Stream
+recovery verification; preserve v1/v2 identity and explicit compatibility policy.
+
+### S5-C — Bounded ETL and loading (PENDING)
+
+Integrate the existing disk-backed global DQ and bounded handoff. Target at most
+5,000 source rows per outer batch, retaining smaller internal/byte-bounded reads.
+Never concatenate a complete accepted dataset or accumulate all events/row IDs.
+Preserve whole-run duplicates, conflicts, enrichment, rollups and exact IQR rules.
+Commit all 12 business merges plus analytics-ready status atomically. Measure
+sorts, temporary tables and caches rather than equating chunking with bounded RAM.
+
+### S5-D — Recovery, writer coordination and backups (PENDING)
+
+Implement SQLite-native startup recovery, an OS-backed worker ownership lock,
+transactional claims, narrow busy retries and consistent read snapshots. Review
+WAL separately from scratch's DELETE policy, retaining full durability and secure
+sidecars. Add consistent SQLite backup plus archive identities and verified
+restore. Ambiguous external AI outcomes require manual review, never blind replay.
+
+### S5-E — KPI, dashboard and AI integration (PENDING)
+
+Reuse 20 KPI/filter/result contracts and four views. Add a shared read transaction
+for KPI bundles and AI evidence. Port operational queries, generation claims,
+history, UTC leases and cache invalidation. Keep AI calls outside write locks and
+automatic generation disabled by default. Bound history and breakdown outputs.
+
+### S5-F — Small-data acceptance and default cutover (PENDING)
+
+Verify folder-to-dashboard SQLite operation, all tables/views/KPIs, DQ/lineage,
+idempotency, restart, backup/restore, controlled reader/writer contention and
+mocked AI outcomes. These are future SQLite acceptance tests, not continuation of
+S3-B PostgreSQL experiments. Switch the application default only after approval;
+never silently fall back to a PostgreSQL DATABASE_URL. Review setup and existing
+architecture documentation. No deletion of PostgreSQL assets is implied.
+
+### S6 — Performance verification and optimization (PENDING; NOT AUTHORIZED)
+
+After separate approval, use the unchanged 100K dataset to check reconciliation,
+all KPIs, DQ fingerprints, lineage and replay. Measure Python/private/system RAM,
+CPU, wall time, database/scratch/temp/WAL disk peaks and dashboard latency on the
+8 GB laptop. Verify bounded processing structurally and empirically; optimize
+measured bottlenecks only. Historical memory targets remain unverified. Review
+multi-user/remote/shared-filesystem deployment separately: single-writer behavior,
+persistent volumes, backup and hosting limits are not solved by local migration.
+
+### Rollback and stage gates
+
+Preserve the recorded commit, PostgreSQL assets, unrelated line-ending changes,
+`requirements.txt` and uncommitted S3-B files. Use a separate permanent SQLite file
+and no dual writes. After SQLite accepts new data, rollback needs an explicit
+archive/replay or transfer plan; changing a backend setting alone loses visibility
+of those new records. The unresolved quarantine-denominator policy remains open;
+do not change production validation rules as part of foundation work.
+
+Advance one approved stage at a time. Current authorization combines S5-A
+implementation with focused offline verification on disposable SQLite files.
+No PostgreSQL connections/tests, 100K run, commit, push or next-stage work is
+included. Subsequent stages retain their own implementation and verification gates.
+
+## Historical plans below — superseded where they conflict with the decision above
+
 ## Scope and decision boundary
 
 - Project: `E:\python\supply_chain_analysis_automation`
