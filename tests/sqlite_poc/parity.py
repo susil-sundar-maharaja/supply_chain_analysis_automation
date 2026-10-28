@@ -10,7 +10,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field, is_dataclass
 from datetime import date, datetime
-from decimal import Decimal, localcontext
+from decimal import Decimal, ROUND_HALF_EVEN, localcontext
 import csv
 from enum import Enum
 import hashlib
@@ -190,8 +190,74 @@ class PostgreSQLAuthorization:
             raise ValueError("PostgreSQL data directories must be independently isolated")
 
 
+@dataclass(frozen=True)
+class IsolatedClusterAuthorization:
+    """Explicit positive authorization for the independently verified S3 cluster.
+
+    This alternative does not claim knowledge of an absent historical primary.
+    It cannot select another database, role, host, directory, port or cluster.
+    The legacy primary-exclusion authorization remains unchanged.
+    """
+    url: str = field(repr=False)
+    approval: str
+    database: str = field(default="s3_parity_test_small", init=False)
+    port: int = field(default=5544, init=False)
+    data_directory: Path = field(default=Path("/var/lib/postgresql/18/s3parity"), init=False)
+    system_identifier: str = field(default="7701331013518725986", init=False)
+
+    def validate(self) -> None:
+        try:
+            url = make_url(self.url)
+            valid = (
+                bool(self.approval.strip())
+                and url.drivername == "postgresql+psycopg"
+                and url.host == "127.0.0.1" and url.port == 5544
+                and url.database == "s3_parity_test_small"
+                and url.username == "s3_parity_loader" and not url.query
+                and self.database == "s3_parity_test_small" and self.port == 5544
+                and self.data_directory == Path("/var/lib/postgresql/18/s3parity")
+                and self.data_directory.resolve() == self.data_directory
+                and self.system_identifier == "7701331013518725986"
+            )
+        except Exception:
+            valid = False
+        if not valid:
+            raise ValueError("Explicit S3 test-cluster authorization is invalid")
+
+
+PostgresAuthorization = PostgreSQLAuthorization | IsolatedClusterAuthorization
+
+
+def verify_postgres_identity(connection: Any, authorization: PostgresAuthorization,
+                             *, require_read_only: bool = True) -> Mapping:
+    """Read identity before exposing a connection; never change database objects."""
+    authorization.validate()
+    row = connection.execute(text("""SELECT current_database() AS database,
+        current_setting('port')::integer AS port,
+        current_setting('data_directory') AS directory,
+        (SELECT system_identifier::text FROM pg_control_system()) AS system_id,
+        current_setting('transaction_read_only') AS read_only,
+        host(inet_server_addr()) AS address, inet_server_port() AS server_port,
+        current_user AS role, session_user AS session_role,
+        current_setting('server_version_num')::integer AS version
+        """)).mappings().one()
+    valid = (row["database"] == authorization.database
+             and row["port"] == authorization.port
+             and Path(row["directory"]) == authorization.data_directory
+             and row["system_id"] == authorization.system_identifier
+             and (not require_read_only or row["read_only"] == "on"))
+    if isinstance(authorization, IsolatedClusterAuthorization):
+        valid = (valid and row["address"] == "127.0.0.1"
+                 and row["server_port"] == 5544
+                 and row["role"] == row["session_role"] == "s3_parity_loader"
+                 and 180000 <= row["version"] < 190000)
+    if not valid:
+        raise ValueError("PostgreSQL test-instance identity mismatch")
+    return dict(row)
+
+
 @contextmanager
-def postgres_reader(authorization: PostgreSQLAuthorization) -> Iterator[Any]:
+def postgres_reader(authorization: PostgresAuthorization) -> Iterator[Any]:
     """Connect only after offline gates, then prove server identity before reads.
 
     Only read-only transactions are exposed. No database/schema creation or
@@ -199,23 +265,16 @@ def postgres_reader(authorization: PostgreSQLAuthorization) -> Iterator[Any]:
     Driver diagnostics (which may contain credentials) never escape this API.
     """
     authorization.validate()
+    connect_args = {"connect_timeout": 5, "options": "-c default_transaction_read_only=on"}
+    if isinstance(authorization, IsolatedClusterAuthorization):
+        connect_args["hostaddr"] = "127.0.0.1"
     engine = create_engine(authorization.url, poolclass=NullPool, hide_parameters=True,
-                           connect_args={"connect_timeout": 5,
-                                         "options": "-c default_transaction_read_only=on"})
+                           connect_args=connect_args)
     try:
         try:
             connection = engine.connect()
             connection.exec_driver_sql("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-            row = connection.execute(text("""SELECT current_database() AS database,
-                current_setting('port')::integer AS port,
-                current_setting('data_directory') AS directory,
-                (SELECT system_identifier::text FROM pg_control_system()) AS system_id,
-                current_setting('transaction_read_only') AS read_only""")).mappings().one()
-            if (row["database"] != authorization.database or row["port"] != authorization.port
-                    or Path(row["directory"]) != authorization.data_directory
-                    or row["system_id"] != authorization.system_identifier
-                    or row["read_only"] != "on"):
-                raise ValueError("Server identity mismatch")
+            verify_postgres_identity(connection, authorization)
         except Exception:
             if "connection" in locals():
                 connection.close()
@@ -236,7 +295,7 @@ def postgres_reader(authorization: PostgreSQLAuthorization) -> Iterator[Any]:
 def read_postgres_tables(connection: Any) -> dict[str, tuple[dict, ...]]:
     """Use only the connection yielded by postgres_reader in approved verification."""
     authorization = connection.info.get("s3_parity_authorization")
-    if not isinstance(authorization, PostgreSQLAuthorization) or not connection.in_transaction():
+    if not isinstance(authorization, (PostgreSQLAuthorization, IsolatedClusterAuthorization)) or not connection.in_transaction():
         raise ValueError("Use the active verified postgres_reader connection")
     authorization.validate()
     return {spec.name: _bounded(dict(row) for row in connection.execute(text(
@@ -554,11 +613,71 @@ def _observed_runs(tables: Mapping) -> tuple[UUID, ...]:
                  if column in row)
 
 
+KPI_COMPARISON_QUANTUM = Decimal("0.000001")
+# Existing M6 acceptance basis: tests/integration/test_m6_sample_kpis.py,
+# NUMERIC_TOLERANCE and its material-difference regression. This is a test-only
+# comparison resolution, not a claim that M6 rounds its returned Decimals.
+_EXACT_KPI_KEYS = frozenset({"downtime_total", "reorder_breach_count", "total_freight_cost"})
+_CALCULATED_FIELDS = frozenset({"value", "comparison_value", "absolute_change", "percentage_change"})
+
+
+def _kpi_precision_paths(pg: Any, sq: Any, path: str = "") -> set[str]:
+    """Authorize rounding only inside identified KPI result/trend records.
+
+    Components and all record metadata must already match exactly. Totals and
+    counts retain exact values/absolute changes; only their percentage change
+    is a division result. NULL, zero/nonzero and sign changes never normalize.
+    Unknown mappings and fields retain the generic exact comparator contract.
+    """
+    paths: set[str] = set()
+    if isinstance(pg, Mapping) and isinstance(sq, Mapping):
+        key = pg.get("key", pg.get("kpi_key"))
+        other_key = sq.get("key", sq.get("kpi_key"))
+        components = {"numerator", "denominator", "eligible_rows", "excluded_rows"}
+        if isinstance(key, str) and key in META and key == other_key and components <= pg.keys() and components <= sq.keys():
+            left = {name: value for name, value in pg.items() if name not in _CALCULATED_FIELDS}
+            right = {name: value for name, value in sq.items() if name not in _CALCULATED_FIELDS}
+            if not compare_values("kpi", str(key), left, right):
+                allowed = {"percentage_change"} if key in _EXACT_KPI_KEYS else _CALCULATED_FIELDS
+                for name in sorted(allowed & pg.keys() & sq.keys()):
+                    first, second = pg[name], sq[name]
+                    if type(first) not in (Decimal, int) or type(second) not in (Decimal, int):
+                        continue
+                    first, second = Decimal(first), Decimal(second)
+                    if (not first.is_finite() or not second.is_finite()
+                            or (first == 0) != (second == 0)
+                            or (first != 0 and first.is_signed() != second.is_signed())):
+                        continue
+                    with localcontext() as context:
+                        context.prec = max(80, first.adjusted() + 8, second.adjusted() + 8)
+                        if first.quantize(KPI_COMPARISON_QUANTUM, rounding=ROUND_HALF_EVEN) == second.quantize(
+                            KPI_COMPARISON_QUANTUM, rounding=ROUND_HALF_EVEN
+                        ):
+                            paths.add(f"{path}.{name}".lstrip("."))
+        for name in sorted(pg.keys() & sq.keys()):
+            paths.update(_kpi_precision_paths(pg[name], sq[name], f"{path}.{name}".lstrip(".")))
+    elif isinstance(pg, list) and isinstance(sq, list):
+        for index, (first, second) in enumerate(zip(pg, sq)):
+            paths.update(_kpi_precision_paths(first, second, f"{path}[{index}]"))
+    return paths
+
+
+def kpi_precision_equivalences(pg: Mapping, sq: Mapping) -> tuple[Difference, ...]:
+    """Retain original values/deltas for every accepted rounding-only difference."""
+    paths = _kpi_precision_paths(_plain(pg), _plain(sq))
+    return tuple(item for item in compare_values("kpi", "cases", pg, sq) if item.column in paths)
+
+
 def compare_kpis(pg: Mapping, sq: Mapping) -> tuple[Difference, ...]:
-    """Report every numerical delta, components and query context included."""
+    """Compare calculated KPI fields at M6's six-decimal acceptance resolution.
+
+    Generic comparisons, stored data, components and counts remain exact.
+    Genuine failures retain their original values and unrounded delta.
+    """
     if not pg or not sq:
         raise ValueError("KPI cases cannot be empty")
-    return compare_values("kpi", "cases", pg, sq)
+    paths = _kpi_precision_paths(_plain(pg), _plain(sq))
+    return tuple(item for item in compare_values("kpi", "cases", pg, sq) if item.column not in paths)
 
 
 def compare_identity(pg: DatasetIdentity, sq: DatasetIdentity) -> tuple[Difference, ...]:
