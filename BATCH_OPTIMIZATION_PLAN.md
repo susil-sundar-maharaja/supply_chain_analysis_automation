@@ -173,7 +173,10 @@ cutover or performance acceptance is included in S5-C.
 
 ### S5-D — Recovery, writer coordination and backups
 
-**Status:** IMPLEMENTED AND OFFLINE VERIFIED; UNCOMMITTED, awaiting review.
+**Status:** VERIFIED AND COMMITTED as
+`6270c2e2ca8d7d75c547f23e3a57cc9cf689292b`. Closeout acceptance was rerun:
+**347 passed, 0 failed, 9 Windows-only skips**. Only the six approved files were
+staged, reviewed and committed; no unrelated line-ending changes were included.
 Explicit APIs only: `sqlite_ops/reliability.py`, `sqlite_ops/backup.py`, journal and
 wait parameters in `sqlite_ops/store.py`/`database/sqlite_storage.py`, and
 `tests/sqlite_storage/test_reliability.py`. No schema revision, default routing,
@@ -257,14 +260,93 @@ WAL autocheckpoint is a trigger, not a hard size cap: long readers can pin WAL
 frames. Backup copying is bounded by a deadline; full archive/recovery auditing is
 streamed and memory-bounded but scales with retained history. No total-RSS, 100K,
 long-history or laptop performance claim is made. Application default cutover and
-worker wiring remain for later approval. S5-E/F and S6 remain pending.
+worker wiring remain for later approval. S5-E1 follows below; S5-E2/E3, S5-F
+and S6 remain pending.
 
-### S5-E — KPI, dashboard and AI integration (PENDING)
+### S5-E1 — Persistent SQLite KPI integration
 
-Reuse 20 KPI/filter/result contracts and four views. Add a shared read transaction
-for KPI bundles and AI evidence. Port operational queries, generation claims,
-history, UTC leases and cache invalidation. Keep AI calls outside write locks and
-automatic generation disabled by default. Bound history and breakdown outputs.
+**Status:** VERIFIED; approved S5-E1 closeout commit. Implementation: `sqlite_ops/kpi.py`,
+`tests/sqlite_storage/test_kpi.py`, test-package marker
+`tests/sqlite_storage/__init__.py`, and this existing plan.
+
+- `SQLiteKPIService(store)` explicitly receives a permanent S5-A/S5-D store and
+  its journal policy; it does not open a prototype or read an environment URL.
+  Every call uses the validated permanent-storage API in read-only mode. Missing,
+  foreign, drifted and incompatible storage is refused, never initialized here.
+  Application defaults and existing PostgreSQL KPI code remain unchanged.
+- Reuse S2's validated measures, scaled-integer Decimal codecs, aggregates,
+  metadata, filter/dimension allowlists, null/eligibility rules, previous-period
+  arithmetic and result builders. All 20 M6 KPIResult contracts, domain bundles,
+  breakdowns and weekly/monthly trend points remain compatible with existing
+  consumers. No KPI formula, rounding/quantization or business-rule change is
+  introduced; the existing test-only scoped precision policy remains separate.
+- Each complete bundle, including the executive bundle's four views and both
+  current/previous periods, uses ONE SQLite read transaction. Each business-
+  filtered view is traversed once, accumulating all relevant measures and both
+  periods in the same pass. Query rows arrive in bounded 512-row cursor pages;
+  no full DataFrame or source-row cache is built. Tests interleave a real committed
+  WAL writer between view reads and verify a coherent old bundle, then new values
+  on the next call. Reopen and idempotent replay preserve KPI and DQ evidence.
+- Breakdowns stream sorted SQLite rows with one active aggregate; sorting uses
+  file-backed temp storage and a 2-MiB temp cache alongside the storage API's
+  4-MiB main cache. Result tuples are limited to 1,000 groups by default, with an
+  explicitly configurable maximum of 5,000. Exceedance raises KPIContractError;
+  it never silently truncates analytics. Null dimension groups and deterministic
+  ordering are preserved. Narrow filters or choose an explicit higher bound.
+- Focused cases independently check all 20 hand-calculated values, exact
+  numerators/denominators and counts; filters, dimensions, split carriers and
+  shipment/line grains; inclusive dates and equal-length preceding periods;
+  weekly/year and monthly boundaries; missing dates/values, zero denominators,
+  large exact decimals, safe empty data, streaming, output caps, late-query
+  failure cleanup, schema checks, persistence, and real processor replay. A pure
+  evidence-assembly compatibility test does not wire an AI provider or factory.
+- Completion investigation reproduced **61 setup errors** from the user's plain
+  pytest command. All shared one cause: default pytest temporary ancestry under
+  world-writable /tmp correctly failed the existing storage guard. The local KPI
+  fixture now uses verified private 0700 temporary directories below the same
+  configurable trusted parent as the existing Linux security tests (home by
+  default). The guard is preserved, unsafe parents are rejected, and only owned
+  fixture directories are cleaned up. A regression verifies that rejection and
+  cleanup. No production storage/security code was changed to make tests pass.
+- Broader collection then exposed a second common cause: the new test_kpi.py
+  collided with the POC test_kpi.py under pytest's default import mode. A package
+  marker namespaces permanent-storage tests without renaming the user's test
+  file, changing global pytest configuration or altering other test modules.
+
+**Verification:** focused plain-command run after the fixture correction:
+**62 passed, 0 failed, 0 skipped**. Full errors/results are retained in owner-only
+local diagnostic logs. Final broader SQLite/storage/KPI/precision/offline consumer
+and batch/security regressions: **467 passed, 0 failed, 9 skipped** (Windows-only
+ACL integration on Linux). PostgreSQL/network APIs were blocked. An intermediate
+security-test failure was caused by the diagnostic runner's umask 077 masking a
+deliberately unsafe 0755 fixture to 0700; the final complete run used a controlled
+child-only umask 022. No legacy security test or production guard was changed.
+Syntax/whitespace checks passed; unrelated file identities and the empty Git index
+were verified. Closeout recheck: **62 passed, 0 failed, 0 skipped** using the
+project venv outside the filesystem sandbox for the private-home fixture. The
+sandbox run could not access that fixture; no security guard was relaxed.
+
+**Limits:** this is opt-in KPI integration, not dashboard/AI wiring or a default
+cutover. Separate API calls still create separate snapshots; shared AI evidence
+capture across calls belongs to S5-E3. Headline scans retain the existing complete
+business-filtered history traversal to preserve date-unscoped counts; no 100K,
+long-history latency, memory peak or 8-GB-laptop performance claim is made.
+Existing Decimal calculation behavior and explicit analytical-view integer-
+overflow rejection remain; no blanket comparison tolerance is added.
+
+### S5-E2 — Dashboard SQLite wiring (PENDING; NOT AUTHORIZED)
+
+Connect presentation, bounded operational/freshness/filter queries and cache
+invalidation to the reviewed SQLite contracts. Preserve existing KPI formulas and
+response contracts. No default cutover is implied by S5-E1.
+
+### S5-E3 — AI SQLite wiring (PENDING; NOT AUTHORIZED)
+
+Review one consistent evidence snapshot across bundles/trends/breakdowns and DQ,
+then integrate generation lifecycle/history and identity through the existing
+SQLite operational repository. Keep external provider requests outside SQL write
+transactions and automatic generation disabled by default. No provider or factory
+wiring is implemented in S5-E1.
 
 ### S5-F — Small-data acceptance and default cutover (PENDING)
 
@@ -294,10 +376,10 @@ archive/replay or transfer plan; changing a backend setting alone loses visibili
 of those new records. The unresolved quarantine-denominator policy remains open;
 do not change production validation rules as part of foundation work.
 
-Advance one approved stage at a time. Current authorization closed and committed
-S5-C, then implemented S5-D with offline verification on disposable SQLite files.
-No PostgreSQL connections/database tests, 100K run, S5-D commit or push is included.
-S5-E and later stages retain their own gates.
+Advance one approved stage at a time. S5-D is closed and committed; current work
+completes S5-E1 with scoped fixes and offline verification on disposable SQLite
+files. No PostgreSQL connections/database tests, 100K run, S5-E1 commit or push
+is included. S5-E2/E3 and later stages retain their own approval gates.
 
 ## Historical plans below — superseded where they conflict with the decision above
 
