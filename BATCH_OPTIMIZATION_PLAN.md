@@ -337,9 +337,10 @@ overflow rejection remain; no blanket comparison tolerance is added.
 
 ### S5-E2 — Dashboard SQLite wiring
 
-**Status:** IMPLEMENTED AND OFFLINE VERIFIED; UNCOMMITTED, awaiting review.
-User authorized autonomous inspection, implementation and verification, with no
-S5-E2 commit or push. Files: `dashboard/sqlite_backend.py`, `dashboard/queries.py`,
+**Status:** VERIFIED AND COMMITTED as
+`cbef10e910929942010ebc3f5278cfde8f19984f` on 2026-10-29. The user explicitly
+authorized the scoped six-file closeout commit after inspection; no push.
+Files: `dashboard/sqlite_backend.py`, `dashboard/queries.py`,
 `dashboard/app.py`, `dashboard/pages/ai_insights.py`,
 `tests/sqlite_storage/test_dashboard.py`, and this existing plan.
 
@@ -373,9 +374,9 @@ S5-E2 commit or push. Files: `dashboard/sqlite_backend.py`, `dashboard/queries.p
   results retain the presentation contract; raw payloads, paths and free-text
   failure details are omitted. KPI fact scans retain bounded cursor pages and
   existing breakdown limits. PostgreSQL implementation is preserved.
-- AI Insights stays in navigation and explicitly reports that SQLite AI is not
-  yet available, without invoking PostgreSQL history or providers. Generation,
-  history integration and shared AI evidence remain exclusively S5-E3 work.
+- At S5-E2 closeout, AI Insights stayed in navigation with an explicit SQLite
+  placeholder. S5-E3 below replaces that placeholder with persistent generation
+  and history; this was outside the committed S5-E2 implementation.
 - Focused verification: **89 passed, 0 failed, 0 skipped**. Includes real
   Streamlit navigation through all eight pages, filter Apply/Reset, empty and
   missing-storage UI, a real processor followed by a rerun of the same session,
@@ -395,20 +396,84 @@ S5-E2 commit or push. Files: `dashboard/sqlite_backend.py`, `dashboard/queries.p
   allowed the complete regression above. No repository import/security policy
   was changed. Private disposable home directories and child-only umask 022
   preserve the existing real filesystem-security checks.
-- Syntax and scoped whitespace checks passed. S5-E1 is the only new commit; the
-  Git index is empty. Unrelated edits, unfinished S3-B files and requirements.txt
+- Syntax and scoped whitespace checks passed. The closeout staged and verified
+  exactly the six approved S5-E2 files before committing; the Git index is empty.
+  Unrelated edits, unfinished S3-B files and requirements.txt
   remain outside this stage. No PostgreSQL tests/connections, provider requests,
-  100K run, default cutover or push occurred. S5-E3 is ready for its separately
-  authorized implementation; S5-E2 has no remaining implementation blocker.
+  100K run, default cutover or push occurred. S5-E3 was subsequently authorized
+  in the 2026-10-29 task; S5-E2 has no remaining implementation blocker.
   Windows execution and long-history/RAM/latency measurements remain unverified.
 
-### S5-E3 — AI SQLite wiring (PENDING; NOT AUTHORIZED)
+### S5-E3 — AI SQLite wiring
 
-Review one consistent evidence snapshot across bundles/trends/breakdowns and DQ,
-then integrate generation lifecycle/history and identity through the existing
-SQLite operational repository. Keep external provider requests outside SQL write
-transactions and automatic generation disabled by default. No provider or factory
-wiring is implemented in S5-E1.
+**Status:** VERIFIED / APPROVED FOR COMMIT. Closeout authorized on 2026-10-29.
+Reviewed the eight approved files and reran focused SQLite AI/dashboard and offline
+generation tests: **177 passed, 0 failed, 0 skipped**. The initial sandbox-only
+attempt had 35 fixture setup errors (read-only home mount) and 142 passes; the
+private-fixture offline runner passed outside that mount restriction. No guards
+were weakened. Prior broader verification remains 576 passed / 9 Windows skips.
+Only the eight approved files are included in the closeout commit; no push.
+
+**Files:** `sqlite_ops/ai_service.py`, `ai/service.py`,
+`dashboard/ai_adapter.py`, `dashboard/app.py`, `dashboard/pages/ai_insights.py`,
+`tests/sqlite_storage/test_ai.py`, `tests/sqlite_storage/test_dashboard.py`,
+and this existing plan. No schema, dependency, prompt, provider or KPI formula
+changes. The existing `sqlite_ops/ai.py` lifecycle repository is reused intact.
+
+- `SQLiteAIInsightService` uses the existing M8 generation flow through two
+  storage hooks. Provider configuration/retries, Groq model, prompt/schema
+  versions, strict response revalidation, safe diagnostics, token usage and
+  result contracts remain unchanged. SQLite is still explicitly selected through
+  the existing dashboard backend/path/journal configuration; application defaults
+  and automatic generation defaults remain unchanged.
+- `build_sqlite_evidence` reads latest-ready-run eligibility, bounded run-scoped
+  DQ counts, all 20 KPI facts, compatible filter scopes, trends and breakdowns
+  under one secure SQLite read transaction. KPI services borrow the same read
+  connection. The shared M8 assembler preserves evidence shape, bounds and hashes.
+  A WAL interleaving test verifies that a committed writer cannot mix old DQ
+  evidence with newer KPI facts; the next capture sees the new state.
+- Short immediate repository transactions persist claims and outcomes. Identity,
+  unique pending request index, successful reuse, five filtered variants, leases,
+  manual retry numbering and automatic ambiguous-outcome protection retain their
+  existing contracts. Expired attempts retain safe failure/audit evidence; late
+  results cannot overwrite a replacement. Concurrent claims create one attempt.
+- Evidence reads and claim writes close before provider inference. The AI page
+  deliberately uses short reads instead of a render-wide dashboard read lock,
+  allowing DELETE-mode claims/outcomes to commit. Other pages keep the S5-E2
+  render snapshot. The existing AI page now displays SQLite generation results,
+  persisted evidence and recent successful/failed/pending history. Saved history
+  reads do not require a Groq key.
+- Focused verification: **187 passed, 0 failed, 0 skipped** (new SQLite AI tests,
+  dashboard AI adapter/page tests and existing offline provider/generation tests).
+  Mocked SDK calls exercise success, authentication/rate-limit/invalid-output/
+  adapter failures, duplicate reuse, pending and filter-limit outcomes, lease
+  replacement and stale results, persistence/reopen, failure retry, rollback
+  after claim insert and before outcome commit, and actual Streamlit generation
+  and saved-history rendering. Another writer succeeds inside the mocked Groq
+  request even with DELETE journaling, demonstrating released write/read locks.
+- Initial new tests used an invented DQ reason rejected by the existing evidence
+  allowlist, attempted a trigger rejected by schema-drift checks, and expected a
+  history dataframe where the page renders text. Only tests were corrected: use
+  an approved DQ reason, inject failure at the transaction boundary and assert
+  actual text history. No production guard or provider contract was relaxed.
+- One broader SQLite regression completed: **576 passed, 0 failed, 9 skipped**
+  in 346.51 seconds. Selection: all permanent SQLite storage/repository/processing/
+  reliability/KPI/dashboard/AI tests; POC loader/KPI/precision; offline dashboard
+  and KPI contracts; batch checkpoint/pipeline/DQ, scratch and Linux security;
+  existing offline AI foundation and provider/generation contracts. All nine
+  skips are Windows ACL integration on Linux. No broader repeat was needed.
+  Syntax compilation and scoped whitespace checks passed. The Git index remains
+  empty; unrelated line-ending edits, S3-B files and requirements.txt are preserved.
+- No remaining S5-E3 implementation blocker was found. Ready for separately
+  authorized S5-F small-data acceptance and default-cutover work; S5-F has not
+  started. Windows execution, live provider operation and production-scale
+  resource measurements are unverified; the existing quarantine-denominator
+  business-policy gate remains outside this implementation.
+- PostgreSQL and socket connections are blocked by an external test runner.
+  Fixtures use private disposable home directories and child-only umask 022 to
+  exercise existing ownership/ancestor-permission checks without weakening them.
+  No real Groq request, API credit use, PostgreSQL test, 100K processing, S5-F
+  implementation, default cutover, S5-E3 commit or push is authorized/performed.
 
 ### S5-F — Small-data acceptance and default cutover (PENDING)
 
@@ -438,10 +503,10 @@ archive/replay or transfer plan; changing a backend setting alone loses visibili
 of those new records. The unresolved quarantine-denominator policy remains open;
 do not change production validation rules as part of foundation work.
 
-Advance one approved stage at a time. S5-D and S5-E1 are closed and committed.
-Current authorization implements and verifies S5-E2 on disposable SQLite files;
-S5-E2 remains uncommitted. No PostgreSQL connections/database tests, 100K run,
-default cutover or push is included. S5-E3 and later stages retain their own gates.
+Advance one approved stage at a time. S5-A through S5-E2 are closed and
+committed. Current authorization implements and verifies S5-E3 on disposable
+SQLite files and leaves it uncommitted. No PostgreSQL connections/database tests,
+100K run, default cutover or push is included. S5-F and S6 retain their own gates.
 
 ## Historical plans below — superseded where they conflict with the decision above
 

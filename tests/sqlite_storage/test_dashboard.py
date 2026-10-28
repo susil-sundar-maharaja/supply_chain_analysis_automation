@@ -203,8 +203,7 @@ def test_all_eight_real_streamlit_pages_filters_and_refresh(permanent,monkeypatc
         assert not app.exception, title
         assert not app.error, title
         if filename == 'ai_insights.py':
-            assert any('not yet available' in item.value for item in app.info)
-            assert not app.button
+            assert any('No analytically ready run' in item.value for item in app.info)
     assert backend._active.get() is None
 
 

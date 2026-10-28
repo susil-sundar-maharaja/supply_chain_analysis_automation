@@ -168,7 +168,10 @@ def main() -> None:
 
     with ExitStack() as stack:
         try:
-            stack.enter_context(dashboard_snapshot())
+            # AI generation owns short evidence/claim/outcome transactions. A
+            # render-wide read lock would block DELETE-mode outcome writes.
+            if page.title != "AI Insights":
+                stack.enter_context(dashboard_snapshot())
         except Exception as exc:
             queries.log_query_failure("dashboard_storage", exc)
             render_safe_error(present_query_error(exc))

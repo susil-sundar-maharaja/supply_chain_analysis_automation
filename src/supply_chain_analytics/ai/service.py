@@ -73,10 +73,7 @@ class AIInsightService:
     ) -> GenerationResult:
         # Read-only eligibility check precedes provider configuration. The
         # evidence builder independently requires the latest ready run.
-        with self._engine.connect() as connection:
-            status = connection.execute(select(tables.ingestion_runs.c.status).where(
-                tables.ingestion_runs.c.ingestion_run_id == run_id
-            )).scalar_one_or_none()
+        status = self._run_status(run_id)
         if status not in {"ANALYTICS_READY", "AI_PENDING", "COMPLETED"}:
             return GenerationResult(GenerationOutcome.NO_EVIDENCE)
 
@@ -88,7 +85,7 @@ class AIInsightService:
                 return GenerationResult(GenerationOutcome.MISSING_KEY)
 
         try:
-            snapshot = build_evidence(self._engine, run_id, filters)
+            snapshot = self._build_evidence(run_id, filters)
         except EvidenceContractError:
             return GenerationResult(GenerationOutcome.NO_EVIDENCE)
         try:
@@ -148,6 +145,15 @@ class AIInsightService:
             # A slow or late provider result cannot overwrite a newer attempt.
             return GenerationResult(GenerationOutcome.STALE)
         return GenerationResult(GenerationOutcome.SUCCEEDED, saved)
+
+    def _run_status(self, run_id: UUID) -> str | None:
+        with self._engine.connect() as connection:
+            return connection.execute(select(tables.ingestion_runs.c.status).where(
+                tables.ingestion_runs.c.ingestion_run_id == run_id
+            )).scalar_one_or_none()
+
+    def _build_evidence(self, run_id: UUID, filters: AnalyticsFilters) -> EvidenceSnapshot:
+        return build_evidence(self._engine, run_id, filters)
 
     def _save_failure(
         self, generation_id: UUID, code: SafeErrorCode,

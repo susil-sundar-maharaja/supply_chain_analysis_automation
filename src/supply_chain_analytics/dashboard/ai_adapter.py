@@ -63,16 +63,28 @@ def eligible_run_id() -> UUID | None:
     return UUID(str(successful["ingestion_run_id"]))
 
 
+def _repository():
+    from supply_chain_analytics.dashboard.sqlite_backend import configured_store, sqlite_selected
+    if sqlite_selected():
+        from supply_chain_analytics.sqlite_ops.ai import SQLiteAIInsightRepository
+        return SQLiteAIInsightRepository(configured_store())
+    return AIInsightRepository(queries.get_engine())
+
+
 def read_history(run_id: UUID) -> tuple[PersistedGenerationRecord, ...]:
-    return AIInsightRepository(queries.get_engine()).history(run_id)
+    return _repository().history(run_id)
 
 
 def read_generation(generation_id: UUID) -> PersistedGenerationRecord | None:
-    return AIInsightRepository(queries.get_engine()).get(generation_id)
+    return _repository().get(generation_id)
 
 
 def generate(run_id: UUID, filters: AnalyticsFilters) -> GenerationResult:
     """Called only by the page's explicit Generate Insights button."""
+    from supply_chain_analytics.dashboard.sqlite_backend import configured_store, sqlite_selected
+    if sqlite_selected():
+        from supply_chain_analytics.sqlite_ops.ai_service import SQLiteAIInsightService
+        return SQLiteAIInsightService(configured_store()).generate(run_id, filters)
     return AIInsightService(queries.get_engine()).generate(run_id, filters)
 
 
