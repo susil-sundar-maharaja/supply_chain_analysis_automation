@@ -668,15 +668,59 @@ Pre-existing Linux line-ending edits, S3-B files and requirements.txt are preser
   measurements, cloud hosting and the separate quarantine-denominator policy
   decision remain open. No current small-data cutover blocker has been found.
 
-### S6 — Performance verification and optimization (PENDING; NOT AUTHORIZED)
+### S6 — Performance verification and optimization (100K OUTPUT VERIFIED; CLOSEOUT PARTIAL)
 
-After separate approval, use the unchanged 100K dataset to check reconciliation,
-all KPIs, DQ fingerprints, lineage and replay. Measure Python/private/system RAM,
-CPU, wall time, database/scratch/temp/WAL disk peaks and dashboard latency on the
-8 GB laptop. Verify bounded processing structurally and empirically; optimize
-measured bottlenecks only. Historical memory targets remain unverified. Review
-multi-user/remote/shared-filesystem deployment separately: single-writer behavior,
-persistent volumes, backup and hosting limits are not solved by local migration.
+2026-10-29: the user authorized S6 execution, corrected-oracle closeout and a
+small disposable performance profile. S5-F2 baseline: `eb9da9d`. No push,
+PostgreSQL, paid API calls or production optimization is authorized here.
+
+- The original 100K run completed application processing: **100,000 source,
+  98,000 accepted, 2,000 exact duplicates, zero quarantined; 443,644 relational
+  rows across all 12 business tables**. Independent source-derived key sets,
+  lineage, checkpoint reconciliation, 9,341 DQ events, persisted DQ fingerprint,
+  SQLite integrity/FKs and all 20 saved KPI outputs passed retained-state checks.
+  KPI output consistency uses the previously verified formula contracts; it is
+  not an independent recalculation of every formula on 100K.
+- Initial harness failure was an oracle defect, not a production DQ failure.
+  Shuffling placed 973 manifest-marked duplicate copies first and 1,027 later.
+  The corrected oracle compares complete raw CSV values in source order and
+  requires removal evidence exactly once for every later occurrence. All 2,000
+  manifest duplicate groups and 2,000 missing-value rows have evidence; 1,367 of
+  2,000 planted outliers were flagged, preserving the existing coverage policy.
+- Verification already completed: **685 passed, 9 Windows-only skips** in
+  341.39 seconds; 17 adversarial oracle cases passed again at closeout (0.40 s).
+  No repeat full suite or 100K processing was needed. The 15-row harness smoke
+  passed load, all pages, separate-process replay and duplicate intake (6.90 s).
+- Production elapsed **643.93 s** (10 min 43.93 s): start-to-durable-M4-checkpoint
+  **479.98 s (74.5%)**; checkpoint-to-completion **163.95 s (25.5%)**. These
+  boundaries include persistence and readiness overhead, not isolated pure ETL
+  and SQL-loading timings. Sampled CPU reached 612.05 s over 647.84 s (~94.5%
+  of one core), RSS **183.5 MiB**, private memory **129.3 MiB**, process swap zero,
+  combined test disk **728.3 MiB**. Category peaks: scratch 290.8 MiB, temporary
+  263.4 MiB, WAL/SHM 112.3 MiB (not necessarily simultaneous).
+- Sampling interval was 250 ms; short peaks can be missed and supervisor costs
+  are excluded. Sampled private memory meets the provisional 0.75-GiB target;
+  the failed harness did not save the original kernel RSS high-water or final
+  worker phase report. Do not relabel its original failed summary as PASS.
+- Retained original artifacts: `/home/susil/sca-s6-9rrovxbc`; corrected read-only
+  verification: `/tmp/sca-s6-retained-check-kbtuw2md/report.json`; regression log:
+  `/tmp/sca_s6_offline_regression.log`; correction analysis:
+  `/tmp/sca_s6_oracle_fix_report.md`. Original files were unchanged by checks.
+  Completed-state restart/dispatch and duplicate intake passed on a private copy:
+  `/home/susil/sca-s6-resume-copy-amjh7gvl/summary.json`.
+- **Outstanding:** full 100K processor replay reconstructs the whole archive and
+  remains unverified; unfinished-boundary 100K crash/recovery is also unverified.
+  Small replay/recovery and completed-state reopen do not close those gates.
+  Windows execution, cloud/multi-user persistence and the quarantine-denominator
+  policy remain separate open gates. S6 as a whole is **not fully accepted**.
+- Harness: `tests/sqlite_storage/run_s6_100k.py`, default read-only preflight;
+  explicit execution creates private isolated storage and blocks sockets,
+  PostgreSQL and Groq. Internal chunks remain <=128, source ceiling <=5,000;
+  global DQ and sorting use bounded disk-backed SQLite. Original sample and
+  manifest hashes remain respectively
+  `d8193fa7d133358e5e2d55bac591961bdf64f5e5521760607a1bed5c49a2fc1d` and
+  `78ac7f7cb9fd6cf8f56993547c6c5e045962520b96e754f610c11c5967829f4d`.
+  **Do not rerun 100K under this closeout authorization.**
 
 ### Rollback and stage gates
 
@@ -689,8 +733,10 @@ do not change production validation rules as part of foundation work.
 
 Advance one approved stage at a time. S5-A through S5-F1 are closed and
 committed. The subsequent 2026-10-29 closeout authorizes the verified S5-F2 commit.
-No PostgreSQL connections/database tests, real Groq calls, 100K execution or push
-is included. S6 workload execution retains its separate approval gate.
+The current closeout authorizes committing only verified S6 harness/oracle tests
+and this plan, then profiling one small disposable sample. No PostgreSQL, real
+Groq, further 100K execution, production optimization, next milestone or push is
+authorized. Unrelated files and unfinished S3-B work remain preserved.
 
 ## Historical plans below — superseded where they conflict with the decision above
 
