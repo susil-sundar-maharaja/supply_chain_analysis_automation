@@ -343,3 +343,89 @@ with tempfile.TemporaryDirectory() as temp:
         capture_output=True, text=True, timeout=120, check=False,
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_selective_work_reader_equivalence_and_bounded_reconstruction(
+    private_scratch, tmp_path, raw_factory, monkeypatch,
+) -> None:
+    """Every materialized page is bounded; unused raw/typed/mask data is not read."""
+    import weakref
+
+    raw = raw_factory(273)
+    raw.at[2, "freight_cost"] = ""
+    raw.at[3, "pickup_timestamp"] = ""
+    raw.at[4, "ordered_quantity"] = "bad"
+    raw.loc[132] = raw.loc[2]
+    workspace, run_id = _workspace(tmp_path, raw, chunk_rows=128)
+    try:
+        _compare(raw, workspace, run_id)
+        expected = [workspace.work_chunk(frame.index) for frame, _ in workspace.iter_chunks()]
+        for columns in (tuple(expected[0].columns), ("shipment_id", "ordered_quantity", "pickup_timestamp", "otif_flag")):
+            statements = []
+            workspace._connection.set_trace_callback(statements.append)
+            observed_sizes = []
+            references = []
+            original_frame = spool.pd.DataFrame
+            def bounded_frame(*args, **kwargs):
+                frame = original_frame(*args, **kwargs)
+                assert len(frame) <= 128
+                observed_sizes.append(len(frame))
+                return frame
+            with monkeypatch.context() as patch:
+                patch.setattr(spool.pd, "DataFrame", bounded_frame)
+                for ordinal, actual in enumerate(workspace.iter_work_chunks(columns=columns)):
+                    assert all(reference() is None for reference in references)
+                    pd.testing.assert_frame_equal(actual, expected[ordinal].loc[:, list(columns)])
+                    references.append(weakref.ref(actual))
+                    del actual
+            assert observed_sizes == [128, 128, 17]
+            selects = [query for query in statements if query.startswith("SELECT")]
+            assert not any("FROM typed_rows" in query or "FROM invalid_types" in query for query in selects)
+            assert all(query.startswith("SELECT source_row_number FROM raw_rows") or query.startswith("SELECT 1 FROM raw_rows")
+                       for query in selects if "FROM raw_rows" in query)
+        workspace._connection.set_trace_callback(None)
+        for columns in ((), ("shipment_id", "shipment_id"), ("unknown",)):
+            with pytest.raises(ValueError, match="canonical columns"):
+                next(workspace.iter_work_chunks(columns=columns))
+    finally:
+        workspace.close()
+
+
+def test_work_reader_rechecks_security_on_each_page(
+    private_scratch, tmp_path, raw_factory, monkeypatch,
+) -> None:
+    from supply_chain_analytics.etl.models import ETLTechnicalError
+    workspace, run_id = _workspace(tmp_path, raw_factory(5), chunk_rows=2)
+    try:
+        evaluate_batch_quality(run_id, workspace)
+        reader = workspace.iter_work_chunks()
+        assert len(next(reader)) == 2
+        def fail():
+            raise ETLTechnicalError("SCRATCH_IDENTITY_CHANGED", "Test replacement")
+        with monkeypatch.context() as patch:
+            patch.setattr(workspace, "_verify_files", fail)
+            with pytest.raises(ETLTechnicalError, match="Test replacement"):
+                next(reader)
+    finally:
+        workspace.close()
+
+
+@pytest.mark.parametrize("table", ["dq_work", "raw_rows", "mask_chunks"])
+def test_work_reader_fails_closed_on_missing_source_or_layout(
+    private_scratch, tmp_path, raw_factory, table,
+) -> None:
+    from supply_chain_analytics.etl.models import ETLTechnicalError
+    workspace, run_id = _workspace(tmp_path, raw_factory(5), chunk_rows=2)
+    try:
+        evaluate_batch_quality(run_id, workspace)
+        workspace._connection.execute("PRAGMA foreign_keys = OFF")
+        with workspace.dq_session(write=True) as db:
+            if table == "mask_chunks":
+                db.execute("DELETE FROM mask_chunks WHERE first_source_row = 2")
+            else:
+                db.execute(f"DELETE FROM {table} WHERE source_row_number = 2")
+        with pytest.raises(ETLTechnicalError) as caught:
+            next(workspace.iter_work_chunks())
+        assert caught.value.code == "SCRATCH_CORRUPT"
+    finally:
+        workspace.close()

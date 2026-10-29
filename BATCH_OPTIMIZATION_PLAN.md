@@ -770,7 +770,8 @@ Setup/intake are outside the profiled processing region; profiling adds overhead
 
 Ranked recommendations, **not implemented**:
 
-1. **Best first change / largest observed opportunity:** add purpose-specific,
+1. **Best first change / largest observed opportunity (subsequently implemented
+   in S6-O1 below):** add purpose-specific,
    bounded scratch iterators so working/accepted passes do not rebuild unused
    raw/typed/mask frames. Keep <=128 rows, exact dtypes/order/nulls and all current
    ownership/ACL/mount/identity checks. The 39.9% reconstruction share is an
@@ -795,6 +796,97 @@ checkpoint checks. The small frozen-source prefix has fewer IQR peers and smalle
 indexes than 100K, uses warm caches, and was profiled once; percentages locate
 real costs in this workload but are not a 100K speedup prediction. Full 100K replay
 and crash recovery remain open. Any production optimization needs separate approval.
+
+#### S6-O1 — Bounded scratch reconstruction optimization (2026-10-29)
+
+**Authorization:** The user explicitly approved autonomous inspection,
+implementation, focused offline verification and one fresh 2,040-row benchmark.
+This supersedes the earlier optimization prohibition only for S6-O1. No 100K
+rerun, PostgreSQL/provider calls or next optimization is authorized. The user
+authorized the five-file S6-O1 closeout commit on 2026-10-29; no push.
+Only this existing plan is updated; MEMORY.md and unrelated work are preserved.
+
+**Historical-run safety:** Independently verified the retained driver explicitly
+selects disposable test paths and disables network/PostgreSQL/Groq. Its archived
+CSV exactly equals the first 2,000 frozen synthetic source records plus their
+first 40 copies. Its only run is `2b2d5543-5252-4033-8735-0b78f7648a99`, still
+`ANALYTICS_READY`. Configured/default production storage is absent; other retained
+S6 databases contain only completed/duplicate runs or no runs. Same-user process,
+open-handle and OS-lock inspection found no active worker or external dependency.
+The inspection's own read-only SQLite handle was identified and closed. All ten
+historical files were SHA-256 checked before/after: unchanged. No historical run
+was recovered, deleted, reset, rewritten or replayed.
+
+**Implementation:** `etl/spool.py` shares the original bounded source-identity and
+mask-layout traversal between the full reconstruction API and a new working-row
+iterator. Working passes avoid unused raw/typed/mask frames. Validated canonical
+column selection limits peer staging and utilization reads to their needed fields.
+`etl/batch_quality.py` uses these readers for canonical duplicate, peer,
+utilization and accepted-row passes. Original dtype conversion, source ordering,
+duplicate precedence, DQ rules, file/ownership/ACL/mount/sidecar/identity guards,
+transactions and all three accepted-fingerprint verification boundaries remain.
+Application internal chunks remain at most 128 rows; source ceiling stays 5,000.
+
+**Compatibility:** The existing source-hash manifest automatically creates a new
+v2 transformation identity (logic hash `e8463249e85cfa5a53722d3d18418e5976e9216a69d754fb069da6c13366d5d3`).
+Old logic hash `48af27af5d98df911b31dbb7e5187cb788448b6f25406a673c3c89b3371cfb86`
+continues to fail closed with `TRANSFORMATION_CHANGED` before archive rebuilding.
+Historical evidence is intentionally retained despite incompatibility; no automatic
+compatibility exception or checkpoint migration was added.
+
+**Verification:** New tests in `test_batch_quality.py` and `test_batch_pipeline.py`
+cover exact dtype/value/null/index equivalence, output/DQ differential behavior,
+128-row materialization bounds over multiple pages, release of prior frames,
+selective SQL reads, per-page security rechecks, missing work/source/layout
+rejection, new identity and pre-rebuild old-checkpoint rejection. Focused offline
+ETL/checkpoint/scratch/Linux-security regressions: **79 passed, 9 Windows-only
+skips**. The initial SQLite-processing test setup correctly rejected default
+`/tmp` ancestry; those tests were rerun using a fresh private home pytest root.
+**22 SQLite-processing tests passed** in 39.71 s on the private root. Combined
+focused result: **101 passed, 9 Windows-only skips**, with network/PostgreSQL/
+Groq blocked. Logs: `/tmp/s6o1-offline-regression.log` and
+`/tmp/s6o1-sqlite-regression.log`. The initial setup error was environmental and
+required no source or security-policy change.
+
+**Fresh benchmark:** Same frozen 2,000+40 input and retained-driver instrumentation,
+real security, cProfile, processing-only wall/CPU clocks and 250-ms sampling;
+setup/intake remain outside timing. New disposable storage:
+`/home/susil/sca-s6-o1-profile-dg4w890b`. Driver: `/tmp/sca_s6_o1_profile.py`.
+An initial `/tmp` location failed the existing ancestor-permission security check
+before intake/database initialization; the successful run used private home storage
+without weakening checks. There was exactly one completed benchmark.
+
+| Measure | Before | After | Difference |
+| --- | ---: | ---: | ---: |
+| Processing wall time | 24.346 s | 21.522 s | -2.824 s / -11.6% |
+| Processing CPU time | 23.677 s | 20.886 s | -2.791 s / -11.8% |
+| M4 prepare + persistence | 18.225 s | 16.157 s | -2.068 s |
+| M5 load | 6.055 s | 5.286 s | -0.769 s |
+| Sampled RSS | 178.5 MiB | 181.5 MiB | +3.0 MiB / +1.7% |
+| Sampled private memory | 165.1 MiB | 167.8 MiB | +2.6 MiB / +1.6% |
+| Kernel lifetime RSS high-water | 181.1 MiB | 179.9 MiB | -1.2 MiB |
+| Process swap | 0 | 0 | unchanged |
+
+Both runs have 2,040 source / 1,999 accepted / 41 removed duplicates / zero
+quarantines and identical six-rule DQ totals. Accepted and DQ checkpoint hashes
+are exactly equal. All twelve business tables match in every stored value and
+source lineage, normalizing only the distinct run UUID. Integrity passes and the
+protected sample/manifest hashes are unchanged. Comparison evidence:
+`/tmp/s6o1-equivalence.json`; benchmark reports/profiles/samples remain in the new
+root. A single profiled warm-cache comparison is not a statistical performance
+claim or 100K prediction. Sampled RAM did **not** improve; brief peaks can be missed.
+
+**Closeout:** Reviewed the five-file diff and retained acceptance logs, equivalence
+report and profiled benchmark report on 2026-10-29. Confirmed the current logic
+identity matches the recorded optimized hash. Existing evidence totals 101 passing
+tests and nine Windows-only skips after the documented private-root rerun. No
+benchmark or historical-database replay was repeated. S6-O1 is CLOSED; see Git
+history for the scoped closeout commit.
+
+**Remaining gates:** No S6-O1 implementation blocker found. Full 100K replay and
+unfinished-boundary crash recovery, Windows execution, cloud/multi-user operation
+and the separate quarantine-denominator policy remain open. S6 overall remains
+partially accepted; no new 100K execution or broader closeout is implied.
 
 ### Rollback and stage gates
 

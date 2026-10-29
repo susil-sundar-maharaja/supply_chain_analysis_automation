@@ -272,3 +272,31 @@ def test_interrupted_dq_or_hash_rebuilds_from_archive(
     monkeypatch.setattr(batch_pipeline, stage, original)
     result = pipeline.prepare(repository.source.ingestion_run_id)
     result.close()
+
+
+def test_s6_o1_identity_changes_and_old_checkpoint_is_rejected_before_rebuild(
+    tmp_path, monkeypatch, raw_factory, etl_settings,
+) -> None:
+    from supply_chain_analytics.etl.batch_checkpoint import transformation_version_v2
+    pipeline, repository, _ = _case(tmp_path, monkeypatch, raw_factory, etl_settings)
+    run = repository.source.ingestion_run_id
+    handoff = pipeline.prepare(run)
+    try:
+        # Logic hash captured immediately before S6-O1; run/order hash stays intact.
+        old_logic = "48af27af5d98df911b31dbb7e5187cb788448b6f25406a673c3c89b3371cfb86"
+        current = transformation_version_v2(run, handoff.checkpoint.invalid_mask_order)
+        assert handoff.checkpoint.transformation_version == current
+        assert current.split(":")[1] != old_logic
+        old_identity = ":".join(("m4-v2", old_logic, current.split(":")[2]))
+        repository.persisted = replace(handoff, checkpoint=replace(
+            handoff.checkpoint, transformation_version=old_identity,
+        ))
+        def forbidden(*args, **kwargs):
+            pytest.fail("Incompatible checkpoint must fail before archive rebuild")
+        monkeypatch.setattr(pipeline, "_build", forbidden)
+        with pytest.raises(ETLRecoveryError) as caught:
+            pipeline.reconstruct(run)
+        assert caught.value.code == "TRANSFORMATION_CHANGED"
+        assert repository.persisted.checkpoint.transformation_version == old_identity
+    finally:
+        handoff.close()

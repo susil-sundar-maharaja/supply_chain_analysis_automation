@@ -1162,8 +1162,8 @@ class ScratchWorkspace:
             raise
         self._verify_files()
 
-    def iter_chunks(self, *, read_rows: int | None = None) -> Iterator[tuple[pd.DataFrame, CoercionResult]]:
-        """Reconstruct raw, typed and invalid-mask chunks without an unbounded fetch."""
+    def _iter_source_rows(self, *, read_rows: int | None = None) -> Iterator[tuple[list[int], dict[str, str]]]:
+        """Read bounded source identities, retaining per-chunk file and layout checks."""
         limit = self.chunk_rows if read_rows is None else read_rows
         if self._closed or isinstance(limit, bool) or not isinstance(limit, int) or not 0 < limit <= self.chunk_rows:
             raise ValueError("read_rows must be positive and at most chunk_rows")
@@ -1198,17 +1198,40 @@ class ScratchWorkspace:
                 )
             ):
                 raise ETLTechnicalError("SCRATCH_CORRUPT", "Mask metadata is inconsistent")
-            raw_rows = self._connection.execute(
-                f"SELECT source_row_number, {_COLUMN_NAMES} FROM raw_rows "
+            source_rows = self._connection.execute(
+                "SELECT source_row_number FROM raw_rows "
                 "WHERE source_row_number > ? ORDER BY source_row_number LIMIT ?",
                 (last, min(limit, last_source_row - last)),
             ).fetchall()
-            if not raw_rows:
+            if not source_rows:
                 raise ETLTechnicalError("SCRATCH_CORRUPT", "Mask metadata has no source rows")
-            indexes = [row[0] for row in raw_rows]
+            indexes = [row[0] for row in source_rows]
             if indexes != list(range(next_source_row, next_source_row + len(indexes))):
                 raise ETLTechnicalError("SCRATCH_CORRUPT", "Source-row identities are not contiguous")
             last = indexes[-1]
+            yield indexes, mask_dtypes
+
+    def iter_work_chunks(self, *, columns: tuple[str, ...] = CANONICAL_COLUMNS) -> Iterator[pd.DataFrame]:
+        """Read working values without reconstructing unused raw/typed/mask frames.
+
+        Source identities and mask layout still use the original bounded traversal;
+        work_chunk independently verifies files and exact source-row membership.
+        """
+        for indexes, _ in self._iter_source_rows():
+            yield self.work_chunk(pd.Index(indexes, name="source_row_number"), columns=columns)
+
+    def iter_chunks(self, *, read_rows: int | None = None) -> Iterator[tuple[pd.DataFrame, CoercionResult]]:
+        """Reconstruct raw, typed and invalid-mask chunks without an unbounded fetch."""
+        for indexes, mask_dtypes in self._iter_source_rows(read_rows=read_rows):
+            last = indexes[-1]
+            limit = len(indexes)
+            raw_rows = self._connection.execute(
+                f"SELECT source_row_number, {_COLUMN_NAMES} FROM raw_rows "
+                "WHERE source_row_number BETWEEN ? AND ? ORDER BY source_row_number LIMIT ?",
+                (indexes[0], last, limit),
+            ).fetchall()
+            if [row[0] for row in raw_rows] != indexes:
+                raise ETLTechnicalError("SCRATCH_CORRUPT", "Raw source rows changed")
             raw = pd.DataFrame(
                 [row[1:] for row in raw_rows], columns=CANONICAL_COLUMNS,
                 index=pd.Index(indexes, name="source_row_number"),
@@ -1263,16 +1286,18 @@ class ScratchWorkspace:
                 masks[column].at[source_row] = pd.NA if flag is None else True
             yield raw, CoercionResult(typed, masks)
 
-    def work_chunk(self, source_rows: pd.Index) -> pd.DataFrame:
+    def work_chunk(self, source_rows: pd.Index, *, columns: tuple[str, ...] = CANONICAL_COLUMNS) -> pd.DataFrame:
         """Read at most one source chunk of mutable DQ values with legacy dtypes."""
         if self._closed or not 0 < len(source_rows) <= self.chunk_rows:
             raise ValueError("DQ work read exceeds the source chunk bound")
         indexes = [int(row) for row in source_rows]
         if indexes != list(range(indexes[0], indexes[0] + len(indexes))):
             raise ValueError("DQ work source rows must be contiguous")
+        if not columns or len(set(columns)) != len(columns) or any(column not in CANONICAL_COLUMNS for column in columns):
+            raise ValueError("DQ work columns must be unique canonical columns")
         self._verify_files()
         rows = self._connection.execute(
-            f"SELECT source_row_number, {_COLUMN_NAMES} FROM dq_work "
+            f"SELECT source_row_number, {', '.join(_quoted(column) for column in columns)} FROM dq_work "
             "WHERE source_row_number BETWEEN ? AND ? "
             "ORDER BY source_row_number LIMIT ?",
             (indexes[0], indexes[-1], len(indexes)),
@@ -1280,10 +1305,10 @@ class ScratchWorkspace:
         if [row[0] for row in rows] != indexes:
             raise ETLTechnicalError("SCRATCH_CORRUPT", "DQ work rows differ from source rows")
         frame = pd.DataFrame(
-            [row[1:] for row in rows], columns=CANONICAL_COLUMNS,
+            [row[1:] for row in rows], columns=columns,
             index=pd.Index(indexes, name="source_row_number"),
         )
-        for column in CANONICAL_COLUMNS:
+        for column in columns:
             if column in INTEGER_COLUMNS:
                 frame[column] = frame[column].astype("Int64")
             elif column in NUMERIC_COLUMNS:

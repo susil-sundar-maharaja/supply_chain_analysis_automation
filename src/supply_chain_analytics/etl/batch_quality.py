@@ -78,13 +78,12 @@ class BatchQualityResult:
     batch_status: BatchStatus
 
     def iter_accepted_chunks(self) -> Iterator[pd.DataFrame]:
-        for raw, _ in self.workspace.iter_chunks():
-            work = self.workspace.work_chunk(raw.index)
+        for work in self.workspace.iter_work_chunks():
             with self.workspace.dq_session() as db:
                 statuses = dict(db.execute(
                     "SELECT source_row_number, disposition FROM dq_state "
                     "WHERE source_row_number BETWEEN ? AND ? ORDER BY source_row_number",
-                    (int(raw.index[0]), int(raw.index[-1])),
+                    (int(work.index[0]), int(work.index[-1])),
                 ).fetchall())
             accepted = [row for row in work.index if statuses[int(row)] == "ACTIVE"]
             if accepted:
@@ -277,13 +276,12 @@ def _raw_duplicates(run_id: UUID, workspace: ScratchWorkspace) -> None:
 
 
 def _canonical_duplicates(run_id: UUID, workspace: ScratchWorkspace) -> None:
-    for raw, _ in workspace.iter_chunks():
-        work = workspace.work_chunk(raw.index)
+    for work in workspace.iter_work_chunks():
         with workspace.dq_session(write=True) as db:
             dispositions = dict(db.execute(
                 "SELECT source_row_number, disposition FROM dq_state "
                 "WHERE source_row_number BETWEEN ? AND ? ORDER BY source_row_number",
-                (int(raw.index[0]), int(raw.index[-1])),
+                (int(work.index[0]), int(work.index[-1])),
             ).fetchall())
             for row, values in work.iterrows():
                 source = int(row)
@@ -737,8 +735,8 @@ def _group_key(value: object) -> str:
 
 
 def _stage_peers(workspace: ScratchWorkspace) -> None:
-    for raw, _ in workspace.iter_chunks():
-        work = workspace.work_chunk(raw.index)
+    columns = ("distance_km", "vehicle_type", "plant_id", "product_id", "on_time_flag", *_IQR_FIELDS)
+    for work in workspace.iter_work_chunks(columns=columns):
         distance_band = pd.cut(
             work["distance_km"],
             bins=[-np.inf, 250, 500, 1000, 1500, np.inf], labels=False,
@@ -747,7 +745,7 @@ def _stage_peers(workspace: ScratchWorkspace) -> None:
             dispositions = dict(db.execute(
                 "SELECT source_row_number, disposition FROM dq_state "
                 "WHERE source_row_number BETWEEN ? AND ? ORDER BY source_row_number",
-                (int(raw.index[0]), int(raw.index[-1])),
+                (int(work.index[0]), int(work.index[-1])),
             ).fetchall())
             for row in work.index:
                 source = int(row)
@@ -833,13 +831,12 @@ def _iqr_flags(run_id: UUID, workspace: ScratchWorkspace) -> None:
                     ))
 
     # Utilization is an independent deterministic advisory, not a fifth IQR group.
-    for raw, _ in workspace.iter_chunks():
-        work = workspace.work_chunk(raw.index)
+    for work in workspace.iter_work_chunks(columns=(*BUSINESS_KEYS, "vehicle_utilization_pct")):
         with workspace.dq_session(write=True) as db:
             dispositions = dict(db.execute(
                 "SELECT source_row_number, disposition FROM dq_state "
                 "WHERE source_row_number BETWEEN ? AND ? ORDER BY source_row_number",
-                (int(raw.index[0]), int(raw.index[-1])),
+                (int(work.index[0]), int(work.index[-1])),
             ).fetchall())
             for row in _selected_rows(work["vehicle_utilization_pct"].gt(100)):
                 if dispositions[row] == "ACTIVE":
