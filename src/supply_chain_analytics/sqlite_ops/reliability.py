@@ -1,8 +1,8 @@
-"""Opt-in SQLite worker ownership, WAL durability and bounded restart recovery.
+"""SQLite worker ownership, WAL durability and bounded restart recovery.
 
 The kernel lock, not a PID or timestamp, grants ownership. No AI provider is
 called here, and no SQL write transaction spans external work. The application
-default remains unchanged; SQLite automation enters SQLiteWorker before intake.
+uses SQLite by default; automation enters SQLiteWorker before intake.
 """
 from __future__ import annotations
 

@@ -236,8 +236,8 @@ def test_worker_lock_and_backup_restore_of_completed_application(application):
 
 def test_missing_storage_and_explicit_configuration_fail_closed(application, monkeypatch):
     store, settings = application
-    assert Settings(_env_file=None).application_backend == 'postgresql'
-    with pytest.raises(ValueError): configured_store(Settings(_env_file=None,application_backend='sqlite'))
+    assert Settings(_env_file=None).application_backend == 'sqlite'
+    assert configured_store(Settings(_env_file=None)).path.is_absolute()
     with pytest.raises(ValueError, match='WAL'):
         folder_watcher.create_watcher(settings.model_copy(update={'sqlite_journal_mode':'DELETE'}))
     missing = settings.model_copy(update={'sqlite_path':store.root/'absent.sqlite'})

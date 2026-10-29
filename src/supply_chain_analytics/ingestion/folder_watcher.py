@@ -197,7 +197,7 @@ def create_watcher(settings: Settings) -> tuple[FolderWatcher, Any]:
         pipeline_worker=PipelineWorker(engine, settings)), engine
 
 
-def main() -> int:
+def _run() -> int:
     settings = get_settings()
     configure_logging(settings)
     watcher, engine = create_watcher(settings)
@@ -229,6 +229,23 @@ def main() -> int:
             extra={"run_id": "-"},
         )
     return 0
+
+
+def main() -> int:
+    """Report safe startup errors without silently creating storage."""
+    import sqlite3
+    import sys
+    from pydantic import ValidationError
+    from supply_chain_analytics.database.sqlite_storage import SQLiteStorageError
+    from supply_chain_analytics.etl.models import ETLTechnicalError
+    from supply_chain_analytics.sqlite_ops.reliability import WorkerOwnershipError
+    from supply_chain_analytics.sqlite_ops.configuration import startup_error_message
+    try:
+        return _run()
+    except (SQLiteStorageError, WorkerOwnershipError, ETLTechnicalError,
+            sqlite3.DatabaseError, ValidationError, ValueError) as error:
+        print(startup_error_message(error), file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

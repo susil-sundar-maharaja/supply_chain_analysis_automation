@@ -1,5 +1,41 @@
 # B2B Manufacturing Supply Chain Analysis Automation
 
+## Current SQLite application contract — S5-F2, 2026-10-29
+
+The approved local single-user default is now SQLite. This section supersedes
+PostgreSQL-default statements in the retained M1–M10 baseline below. PostgreSQL
+code, migrations and historical results remain rollback reference, not setup
+prerequisites. No server, port, database username/password or service startup is
+part of normal execution. A pre-existing `DATABASE_URL` cannot select a backend;
+only explicit `SCA_BACKEND=postgresql` selects the retained legacy path.
+
+Both the folder watcher and all eight dashboard pages use shared typed settings.
+The default durable file is `<home>/SupplyChainAnalytics/database/application.sqlite`;
+scratch is separate at `<home>/SupplyChainAnalyticsScratch`. Explicit first-time
+`python -m supply_chain_analytics.sqlite_ops.configuration initialize` creates new
+storage exclusively and activates WAL under an OS worker lease. Normal startup
+never initializes, replaces or upgrades a missing/damaged/foreign/incompatible
+database. Versioned SQLite migrations and schema checks live in
+`database/sqlite_schema.py` and `database/sqlite_storage.py`; PostgreSQL Alembic
+revisions do not run on SQLite startup.
+
+SQLite is authoritative for twelve business tables, six operational tables and
+four analytical views. The immutable raw archive stays separate. Bounded source
+batches (at most 5,000), internal chunks (at most 128), global DQ/quarantine,
+atomic loading, checkpoint validation, idempotent replay, restart recovery, worker
+coordination, backup/restore, all twenty KPI formulas/contracts and eight pages
+retain their reviewed behavior. The dashboard uses one read snapshot per render.
+Groq consumes bounded advisory evidence and saves generation history in SQLite;
+automatic generation defaults to disabled. Backup/restore requires separate
+private backup storage and immutable archives and restores exclusively into new
+storage. Rollback after new SQLite loads requires a reviewed replay/transfer plan.
+
+Small-data offline acceptance is the S5-F2 gate; 100K resources belong to S6.
+Windows execution, live Groq, cloud/multi-user hosting and the existing quarantine-
+denominator business-policy question remain separate open gates. See README for
+current setup and BATCH_OPTIMIZATION_PLAN.md for verified results.
+
+
 ## Product Requirements Document
 
 ## 1. Document Control

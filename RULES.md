@@ -32,7 +32,8 @@ If these sources conflict, do not guess. Stop after inspection and report the co
 | Pandera | Schema and business-rule validation | Installed/current; used by M4 |
 | SQLAlchemy | Core metadata and database access | Installed/current |
 | psycopg | PostgreSQL driver and M5 COPY/bulk loading | Installed/current; used by M5 |
-| PostgreSQL | Authoritative cleaned relational store | Current external service |
+| SQLite | Default authoritative single-user business/operational store | Python standard library; explicit initialization |
+| PostgreSQL | Retained rollback reference | Explicit backend selection only |
 | Alembic | Reviewed schema migrations | Installed/current |
 | watchdog | Monitored-folder events | Installed/current |
 | scikit-learn | Optional advisory anomaly scoring only | Approved for later use; not currently installed |
@@ -85,14 +86,14 @@ Do not modify dependency manifests merely because a technology is approved for a
 
 ## 8. Database Rules
 
-- PostgreSQL is authoritative for cleaned relational business data.
+- SQLite is authoritative for the default single-user application (S5-F2 approval, 2026-10-29). PostgreSQL code remains rollback reference; DATABASE_URL alone must never select it.
 - Use SQLAlchemy Core metadata for application schema definitions.
-- Change schemas only through reviewed Alembic revisions.
+- Change SQLite schemas only through reviewed versioned SQLite migrations and explicit operator actions; never initialize, replace or upgrade on startup. Retained PostgreSQL schemas use Alembic.
 - Do not create manual schema drift.
 - Use transactions for logical production loads and roll back on failure.
 - Never leave a partial production load.
 - Fully qualify application schemas where appropriate.
-- Keep Alembic metadata and migrations synchronized.
+- Keep schema definitions, version history and validation synchronized for the selected backend.
 
 ## 9. ETL and Pandas Rules
 

@@ -1,115 +1,145 @@
 # Supply Chain Analysis Automation
 
-Folder-only B2B manufacturing analytics project. A user drops a CSV into `data/inbox/`; the watcher detects it, M3 validates and archives it, and the M9 worker processes its persisted run through ETL/DQ, transactional loading, KPI readiness, and optional AI insights.
+SQLite-first, single-user B2B manufacturing analytics. Drop a CSV into `data/inbox/`:
+folder intake → immutable raw archive → bounded ETL/DQ → atomic loading of twelve
+business tables → twenty KPIs → eight Streamlit pages → optional Groq insights
+and saved generation history. Unsafe rows are quarantined with evidence.
 
-The canonical product and implementation specification is [B2B_Manufacturing_Supply_Chain_Automation_PRD.md](B2B_Manufacturing_Supply_Chain_Automation_PRD.md). It defines the final ten-milestone roadmap.
+The [PRD](B2B_Manufacturing_Supply_Chain_Automation_PRD.md),
+[architecture](ARCHITECTURE.md), [rules](RULES.md), [dashboard design](DESIGN.md)
+and [current milestone results](BATCH_OPTIMIZATION_PLAN.md) define the contracts.
+M1–M10 historical PostgreSQL results are retained below. S5-F2 makes SQLite the
+local application default; S6 100K resource verification is a separate gate.
 
-## Documentation
+## Setup and first-time initialization
 
-- [Product Requirements](B2B_Manufacturing_Supply_Chain_Automation_PRD.md)
-- [Architecture](ARCHITECTURE.md)
-- [Engineering Rules](RULES.md)
-- [Dashboard Design System](DESIGN.md)
-- [Agent Operating Contract](AGENTS.md)
-- [Milestone History](MILESTONES.md)
+Use Python 3.12 on Linux or Windows. No PostgreSQL server, service, port,
+database account or password is needed. SQLite is supplied by Python; existing
+SQLAlchemy/psycopg dependencies remain installed for retained rollback code.
 
-## Current Status
+Linux:
 
-- M1 - Project Foundation: complete.
-- M2 - Database Schema: complete.
-- M3 - Folder Ingestion: complete.
-- M4 - ETL and Data Quality: complete.
-- M5 - PostgreSQL Data Loading: complete.
-- M6 - KPI Engine: complete; 20 canonical KPIs and four PostgreSQL analytical views.
-- M7 - Streamlit Dashboard: complete; seven analytical and operational pages.
-- M8 - AI Insights: complete; manual generation, structured Groq codes, and a functional eighth page.
-- M9 - End-to-End Automation: complete.
-- M10 - Hardening & Interview Demo: local technical and documentation verification complete; operational acceptance awaits an operator's execution and review of the written setup/reset guide. Google Meet rehearsal deferred and untested.
-
-M1-M5 implement the project foundation, PostgreSQL schema, monitored-folder ingestion, deterministic ETL/data quality, and normalized relational loading. M5 consumes the validated `ETLResult` directly and loads 12 analytics tables through PostgreSQL COPY, transaction-scoped temporary tables, and set-based merges with atomicity, reconciliation, and successful-run idempotency. M6 provides 20 canonical KPIs through PostgreSQL-side aggregation, four analytical views, and a typed query service for filters, trends, supported breakdowns, and period comparisons. M7 presents those M6 results through Streamlit. M8 adds advisory AI Insights and manual generation through Groq `openai/gpt-oss-20b`. M9 adds durable M4 checkpoints, a bounded orchestration worker, PostgreSQL advisory locking, startup recovery, and optional automatic M8 generation. M10 verified local performance, Windows hardening, and a two-month demo against isolated PostgreSQL 18.
-
-## Architecture
-
-```text
-data/inbox
-  -> Folder Watcher
-  -> Stable-file and file-level validation
-  -> SHA-256 and idempotency
-  -> Immutable raw archive
-  -> Persisted ingestion run ID to bounded M9 worker
-  -> M4 ETL/DQ and durable checkpoint
-  -> M5 transactional PostgreSQL relational loading
-  -> M6 KPI readiness and query service
-  -> Optional automatic M8 AI generation (disabled by default)
-  -> Final ingestion-run status
-  -> Existing M7 Streamlit dashboard and manual M8 Generate Insights
+```sh
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -e ".[dev]"
+cp -n .env.example .env
+.venv/bin/python -m supply_chain_analytics.sqlite_ops.configuration initialize
+.venv/bin/python -m supply_chain_analytics.sqlite_ops.configuration check
 ```
 
-The worker sweeps incomplete persisted runs on startup, uses PostgreSQL advisory locking, and stops if it loses lock ownership. M4 reconstruction verifies archive integrity, transformation/settings identity, accepted rows, DQ evidence, and counts before M5 loading; missing or mismatched checkpoints require manual recovery. Repeated processing does not duplicate DQ evidence or a successful M5 load. PostgreSQL uses `ops` for ingestion, DQ, AI history, and `ops.etl_checkpoints`; `analytics` holds normalized manufacturing records. Alembic keeps its version table in `public`.
-
-## Dashboard
-
-The eight navigation entries are Executive Overview, Manufacturing, Inventory, Delivery & Freight, Customer & Product, Data Quality, AI Insights, and Run History. All eight pages are functional. M7 reads M6 `KPIService` results for business KPIs and uses read-only PostgreSQL queries for operational evidence. M8's AI page uses its own supported filters and shows saved advisory findings with authoritative M6 evidence references.
+Windows PowerShell:
 
 ```powershell
-.\.venv\Scripts\python.exe -m streamlit run src/supply_chain_analytics/dashboard/app.py
-```
-
-## AI Insights
-
-Configure `GROQ_API_KEY` privately in `.env` to enable generation. `AUTOMATIC_AI_GENERATION` defaults to disabled. On the AI Insights page, choose supported filters for the latest eligible run (`ANALYTICS_READY`, `AI_PENDING`, or `COMPLETED`), then click **Generate Insights** for manual generation. Loading or refreshing the dashboard does not call Groq. A matching saved successful request is reused, while prior attempts remain in generation history. Automatic generation, when enabled, uses the same M8 service. A loaded run may progress through `ANALYTICS_READY`, `AI_PENDING`, and `COMPLETED`; AI generations separately use `PENDING`, `SUCCEEDED`, and `FAILED`. `COMPLETED` means processing ended, not necessarily AI success. Known AI failures remain visible; ambiguous provider outcomes require manual review and are not automatically replayed. Loaded analytics remain valid after AI failure.
-
-Groq `openai/gpt-oss-20b` selects approved observation and uncertainty codes with evidence IDs under prompt `m8b-prompt-v5` and output schema `m8b-output-v3`. Python validates them, derives suggested checks, and renders advisory wording. The six categories are `executive_summary`, `positive_signals`, `risks`, `possible_drivers`, `recommended_checks`, and `data_quality_caveats`; only the executive summary is mandatory. KPI numbers, units, and date bases come from saved M6 evidence, not generated prose. The evidence is a cumulative analytical snapshot associated with a run and may include accepted data from earlier runs. M6 remains the KPI authority.
-
-## Setup
-
-Requirements are Windows PowerShell, Python 3.12, and PostgreSQL for database-backed checks.
-
-```powershell
-py -m venv .venv
-.\.venv\Scripts\python.exe -m pip install --upgrade pip
+py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -e ".[dev]"
-Copy-Item .env.example .env
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+.\.venv\Scripts\python.exe -m supply_chain_analytics.sqlite_ops.configuration initialize
+.\.venv\Scripts\python.exe -m supply_chain_analytics.sqlite_ops.configuration check
 ```
 
-Edit `.env` locally and never commit it. `DATABASE_URL` is optional for settings loading but required for database operations. Relative data paths resolve from the project root.
+Run `initialize` **once, only for a new database**. It creates a private state
+parent, exclusively creates the schema, and activates WAL under the worker lease.
+It refuses existing files; application startup never creates, replaces or migrates
+a database. If a previously used database is missing, check the configured path
+and restore a verified backup into new storage instead of initializing empty data.
+Missing, damaged, foreign or incompatible storage fails closed with operator guidance.
+No setup/reset command deletes business data.
 
-## Folder Ingestion
+Defaults are `<home>/SupplyChainAnalytics/database/application.sqlite` and a
+separate `<home>/SupplyChainAnalyticsScratch` workspace. The state parent must
+have an existing trusted local parent. Existing unsafe permissions are rejected;
+they are never silently changed. Keep database storage local, private and separate
+from inbox/archive/rejected and scratch directories. Do not use shared or network
+filesystems. The database directory contains only its database and SQLite sidecars.
 
-Start the watcher after configuring PostgreSQL:
+For custom locations set absolute `SCA_SQLITE_PATH`, `SCA_SQLITE_ROOT`,
+`SCA_SQLITE_SCRATCH_ROOT` and matching `ETL_SCRATCH_FOLDER` in `.env`; both
+processes must use the same settings. `SCA_SQLITE_JOURNAL_MODE=WAL` is required
+for automation. Relative intake/archive/rejected/log paths resolve from the project
+root. New archive/rejected locations are secured; existing insecure locations fail
+closed. Keep `.env` private and never commit it.
 
-```powershell
-.\.venv\Scripts\python.exe -m supply_chain_analytics.ingestion.folder_watcher
+## Start and use the application
+
+In separate terminals, using the project venv:
+
+```sh
+.venv/bin/python -m supply_chain_analytics.ingestion.folder_watcher
+.venv/bin/python -m streamlit run src/supply_chain_analytics/dashboard/app.py
 ```
 
-Place one CSV directly in `data/inbox/`. A stable valid file is archived under `data/archive/YYYY/MM` and initially registered as `RECEIVED`. Identical later content is registered as `DUPLICATE` without a second canonical archive. Invalid file-level input moves to `data/rejected/` with a reason sidecar; recoverable technical failures remain available for restart recovery.
+On Windows replace `.venv/bin/python` with `.\.venv\Scripts\python.exe`.
+Drop a CSV directly into the configured inbox. Startup scans recover files that
+arrived while offline; bounded queues coordinate intake and processing. One worker
+owns the database through an OS lease; a second worker is refused. WAL/FULL
+transactions protect durable evidence and atomic business loads. The 5,000-row
+source ceiling, 128-row internal processing limit, global DQ rules, checkpoint
+hashes, replay identity and restart recovery remain unchanged. Missing or mismatched
+checkpoints and ambiguous AI requests require manual recovery.
 
-The watcher passes newly persisted run IDs to the M9 worker. Startup recovery also scans incomplete folder runs. Runs with missing legacy checkpoints, changed archives or transformation output, or ambiguous AI outcomes require manual review rather than silent replay.
+Navigate Executive Overview, Manufacturing, Inventory, Delivery & Freight,
+Customer & Product, Data Quality, AI Insights and Run History. SQLite reads use a
+validated snapshot per render, bypassing PostgreSQL TTL caches; **Refresh data**
+shows newly committed state. Dashboard reads never ingest the raw CSV or calculate
+independent business formulas.
 
-## Verification
+`AUTOMATIC_AI_GENERATION=false` is the default. Configure a private `GROQ_API_KEY`
+only when generation is wanted. Manual **Generate Insights** and optional automatic
+generation reuse the bounded M8 evidence/validation service and save history in
+SQLite. Refresh does not call Groq. Saved matching successes are reused; ambiguous
+provider outcomes are not automatically replayed. Analytics remain valid when AI
+is unavailable. Groq `openai/gpt-oss-20b` is advisory and cannot alter business data.
 
-PostgreSQL-backed integration tests, the Alembic check, and the database smoke test require a running and correctly configured local PostgreSQL instance. `pip check` and database-independent unit tests do not require PostgreSQL.
+Stop both processes with Ctrl+C. Restart with the same commands and paths; do not
+rerun initialization. Repeated content creates a duplicate receipt without a second
+business load. Preserve the immutable raw archives for audit and recovery.
 
-```powershell
-.\.venv\Scripts\python.exe -m pytest
-.\.venv\Scripts\python.exe -m alembic check
-.\.venv\Scripts\python.exe -m supply_chain_analytics.database.smoke_test
-.\.venv\Scripts\python.exe -m pip check
-```
+## Backup, restore and rollback
 
-M8 final acceptance included a successful live Groq generation and populated desktop/mobile dashboard review; reload made no additional provider call. After removing 33 test-owned records, the normal regression returned **407 passed, 5 intentional skips, 0 failures**; focused AI integration returned **13 passed**. Alembic check, database smoke, and pip check passed. All 17 application tables were empty, four M6 views were preserved, and Alembic revision was `a91d6e4c2b8f`. The opt-in 100K tests were not rerun for this closeout.
+Use the existing verified Python APIs `sqlite_ops.backup.create_backup(worker,
+backup_root)` while holding `SQLiteWorker(configured_store(settings), settings)`.
+Use a separate private backup directory outside the database/scratch directories.
+The artifact contains a consistent standalone SQLite snapshot and checksum
+manifest; the audit verifies referenced raw archives and checkpoints. Keep the
+immutable raw archives separately: the database backup does not bundle them.
 
-M9-C isolated regression returned **460 passed, 5 opt-in skips**; focused verification separately passed **97 tests**. Two older M8 integration modules were excluded from the current-schema regression and passed **13 tests separately** at their pinned `a91d6e4c2b8f` revision. M9-A1 migration `d4f82c9a17b3` created `ops.etl_checkpoints`; it was applied and verified on primary `supply_chain_analytics` after a complete backup and successful isolated restore. All four M6 views remained unchanged.
+Stop the watcher before restore. `sqlite_ops.backup.restore_backup(artifact_dir,
+target_store, target_settings)` exclusively creates a **new** database in an empty
+private database directory and validates schema, checksums, archives and checkpoint
+replay. Set target scratch configuration to match `target_settings`, preserve the
+archive paths, then point both processes at the restored location. The worker
+activates WAL on restart before dashboard reads. Never copy a live database file
+alone or delete its WAL/SHM files. Do not overwrite the existing database for reset;
+choose a new explicit storage location and retain the prior database and archives.
 
-M9 primary acceptance used the native watcher: 3 source rows, 3 accepted, 0 quarantined, and 36 analytics rows loaded; all 6 KPI queries succeeded and the run finished `COMPLETED`. Restarting the worker added no duplicate records. Automatic AI was disabled, zero Groq calls occurred, and dashboard read-only checks passed. Cleanup removed 41 test-owned database rows and the verified test archive. All 18 application tables returned to the original zero-row baseline, the four M6 views and migration remained unchanged, PostgreSQL smoke passed, and the verified backup was retained. Live automatic Groq generation was not tested during primary acceptance.
+PostgreSQL modules, migrations and tests remain as rollback reference. Neither
+`DATABASE_URL` nor old `SCA_DASHBOARD_BACKEND=postgresql` selects PostgreSQL.
+Only an explicit `SCA_BACKEND=postgresql` selects the retained legacy application
+path. This is an operator rollback decision, not normal setup. After SQLite has
+accepted new records, rollback also needs a reviewed archive replay or data-transfer
+plan; switching the setting alone does not transfer those records.
 
-## M10 Performance and Reliability
+## Verification and limits
+
+Small disposable SQLite acceptance covers the full pipeline, all pages/KPIs,
+initialization, restart, duplicates, dashboard refresh, backup/restore and mocked
+AI. PostgreSQL connections and real Groq inference are prohibited for S5-F2.
+See the current plan for exact commands, counts and outcomes. Focused tests run
+before one broader offline regression; legacy PostgreSQL integration tests and
+Alembic/smoke commands are outside this SQLite acceptance.
+
+The 100K dataset, Windows execution, live-provider behavior, cloud deployment,
+multi-user operation and laptop resource measurements are not verified by this
+cutover. S6 requires separate authorization. The existing quarantine-denominator
+business-policy question remains open; no business formula or DQ rule changed.
+
+## Historical PostgreSQL M10 Performance and Reliability
 
 On the local 8 GB Windows laptop, M10-A2 processed **100,000 source rows** against isolated PostgreSQL: **98,000 accepted**, **2,000 exact duplicates removed**, and **443,644 relational rows loaded** in **46.50 seconds**. Peak Python private memory was **1.350 GiB**; minimum available system RAM was **1.619 GiB**. All three provisional benchmark targets passed without production optimization. These are measured results, not service-level guarantees. The four individual opt-in 100K tests were not all rerun at the final project head.
 
 M10 hardening restricted Windows ACLs on `.env`, archive, and rejected-data paths; rejected-file moves retain the destination's restricted permission inheritance. The ACL backup is local and Git-ignored. Credentials stay in environment-based settings; database queries use bound parameters. Deterministic DQ, checkpoint identity and archive verification, transactional loading, duplicate protection, startup recovery, and advisory locking protect the data path. A complete M9 database backup was verified by an isolated restore and retained. Ambiguous Groq requests require manual review; AI cannot change authoritative data.
 
-## Two-Month Interview Demo
+## Historical PostgreSQL Two-Month Interview Demo
 
 The local ignored files `.tmp/m10_c2/staging/demo-2026-07.csv` and `.tmp/m10_c2/staging/demo-2026-08.csv` use the approved 69-column manufacturing schema. They contain **4,000** and **4,001** source rows, respectively. Their SHA-256 checksums are `37324653a6cd782724401bc915295fd70faad60c0ccde714e0ac34e937d643e8` and `b45af2c15104b296cd4304df7caf084c7fa9855554d180b4d4042b7c1c987f55`. These files, their test manifest, and the ownership/reset evidence are **not tracked by Git and will not appear on another computer after cloning**. Do not ingest the issue manifest as business data. Preserve the original CSVs for repeated demonstrations.
 
@@ -117,7 +147,7 @@ M10-C2 tested the actual watcher and M9 worker with the supported polling observ
 
 Use the dashboard's **Date range** control and **Apply** to select `2026-07-01` through `2026-07-31`, `2026-08-01` through `2026-08-31`, or `2026-07-01` through `2026-08-31`. After August ingestion, click **Refresh data** if the prior result is cached. August's 31-day KPI-card comparison uses the equal-length July 1-31 period where that comparison is supported. Each KPI keeps its own authoritative business date: for example, service uses promised delivery, production attainment uses actual completion, freight uses pickup, and inventory uses `order_date_proxy`, which is not an inventory snapshot date. Data Quality shows latest-run evidence rather than a combined monthly DQ report. Run History showed both runs during verification; the disposable database was reset afterward. The dashboard has no dedicated calendar-month selector, Last 30/60 Days presets, or universal month-over-month control. Deleting a source CSV does not delete records already loaded into PostgreSQL.
 
-### Operator setup on this Windows laptop
+### Historical PostgreSQL operator setup (rollback reference only)
 
 1. Close unnecessary applications and check Task Manager. Aim for at least **2 GiB available RAM** before starting; if below **1.5 GiB**, stop. Use only a disposable local PostgreSQL 18 cluster on `127.0.0.1:55432`, database `demo_m10_c2`, with a separate data directory under `.tmp/m10_c2/pgdata`. The previous M10-C2 cluster was removed after verification. Never use the primary database on port 5432.
 2. If the demo data directory does not exist, initialize a new cluster with local password authentication, start it bound to loopback on port 55432, and create the empty `demo_m10_c2` database. Verify `current_database()`, `inet_server_port()`, and `current_setting('data_directory')` before migration or ingestion. Do not initialize over an existing cluster or a database containing unrelated records. For this laptop's PostgreSQL installation, the commands below prompt for a password without recording one in the guide:
@@ -141,7 +171,7 @@ Use the dashboard's **Date range** control and **Apply** to select `2026-07-01` 
 
    Run these in separate shells with the same verified isolated settings. The dashboard prints its local URL. Keep the original monthly CSVs in staging and copy July, then August, into the isolated inbox only when presenting. Wait for each run's `COMPLETED` status before moving to the next step.
 
-### Interview walkthrough
+### Historical interview walkthrough
 
 1. **30-second introduction:** “I built a local manufacturing supply-chain analytics pipeline. A CSV dropped into a monitored folder is validated, archived, cleaned, and loaded into PostgreSQL; twenty tested KPIs feed a Streamlit dashboard. Optional AI insights use bounded KPI evidence and cannot change the data.”
 2. Explain the business problem: manufacturing teams need consistent order, production, inventory, delivery, and freight visibility despite dirty operational files. Point to the flow: CSV → M3 intake/archive → M4 ETL/DQ and durable checkpoint → M5 PostgreSQL → M6 KPI service → M7 dashboard; M9 coordinates it, and M8 AI is optional.

@@ -26,18 +26,13 @@ READY = ('ANALYTICS_READY', 'AI_PENDING', 'COMPLETED')
 def sqlite_selected() -> bool:
     if _active.get() is not None:
         return True
-    if 'SCA_BACKEND' in os.environ or 'SCA_DASHBOARD_BACKEND' not in os.environ:
-        from supply_chain_analytics.config.settings import Settings
-        return Settings().application_backend == 'sqlite'
-    backend = os.environ['SCA_DASHBOARD_BACKEND']
-    if backend not in {'postgresql', 'sqlite'}:
-        raise ValueError('Unsupported dashboard backend')
-    return backend == 'sqlite'
+    from supply_chain_analytics.config.settings import Settings
+    return Settings().application_backend == 'sqlite'
 
 
 def configured_store() -> SQLiteOperationalStore:
     """Require explicit paths; never create, migrate, or guess a database."""
-    if 'SCA_BACKEND' in os.environ or 'SCA_DASHBOARD_BACKEND' not in os.environ:
+    if 'SCA_BACKEND' in os.environ or os.environ.get('SCA_DASHBOARD_BACKEND') != 'sqlite':
         from supply_chain_analytics.config.settings import Settings
         from supply_chain_analytics.sqlite_ops.configuration import configured_store as application_store
         return application_store(Settings())

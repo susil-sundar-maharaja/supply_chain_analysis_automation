@@ -331,6 +331,12 @@ def present_query_error(exc: Exception) -> str:
     from supply_chain_analytics.config.settings import MissingDatabaseUrlError
     from supply_chain_analytics.kpi import KPIContractError
 
+    import sqlite3
+    from supply_chain_analytics.database.sqlite_storage import SQLiteStorageError
+    from supply_chain_analytics.etl.models import ETLTechnicalError
+    from supply_chain_analytics.sqlite_ops.configuration import startup_error_message
+    if isinstance(exc, (SQLiteStorageError, sqlite3.DatabaseError, ETLTechnicalError)):
+        return startup_error_message(exc)
     if isinstance(exc, (DatabaseConnectionError, DatabaseConfigurationError, MissingDatabaseUrlError)):
         return "PostgreSQL is unavailable or not configured. Check the local database settings and try again."
     if isinstance(exc, KPIContractError):

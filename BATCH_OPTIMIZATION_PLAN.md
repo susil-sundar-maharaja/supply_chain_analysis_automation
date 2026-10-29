@@ -1,7 +1,7 @@
 # Batch Optimization Master Plan
 
 
-## Approved SQLite migration — current authority (2026-10-28)
+## Approved SQLite migration — current authority (updated 2026-10-29)
 
 The user approved SQLite as the permanent primary database for the single-user
 application on an 8 GB RAM Linux laptop. This decision supersedes the evaluation
@@ -20,9 +20,10 @@ intact as the rollback baseline; no default cutover is authorized by S5-A alone.
 - Preserve immutable CSV archives, business rules, exact stored decimals/counts,
   source ordering, DQ and lineage. Keep derived KPI comparison precision scoped;
   it is not a blanket storage tolerance or a new production rounding rule.
-- Existing documents still contain PostgreSQL authority statements. This approved
-  migration direction controls current work; broader documentation alignment is
-  deferred to its reviewed stage. Do not create another planning document.
+- S5-F2 now aligns existing setup, configuration, architecture, product and
+  engineering documents with SQLite-first operation. Earlier PostgreSQL defaults
+  below are retained as historical baseline, superseded by the current contracts.
+  No additional planning document was created.
 
 ### S5-A — Persistent SQLite foundation
 
@@ -484,6 +485,7 @@ Closeout reran the complete application acceptance: **12 passed, 0 failed,
 0 skipped** (38.69 s), with PostgreSQL/network access blocked and mocked AI.
 The commit contains exactly the eleven F1 files below; unrelated work is preserved.
 Defaults are unchanged in this F1 commit; F2 is separately authorized.
+**Commit:** `3964db0740b0ee0cc41df02939ed10ac6d33294c` (exactly eleven files).
 
 **Files:** `config/settings.py`, `dashboard/sqlite_backend.py`,
 `ingestion/folder_watcher.py`, `ingestion/service.py`,
@@ -541,7 +543,7 @@ preserved. No schema, dependency, production KPI formula or provider changes.
   (selecting Run History before pressing the AI button and a missing pre-replay
   snapshot variable) were corrected without relaxing application contracts.
 
-**Explicit local startup (opt-in; defaults unchanged):** Use an absolute private
+**Historical F1 local startup (opt-in at F1; superseded by F2 below):** Use an absolute private
 local state parent outside the repository. Configure these variables identically
 for the watcher and dashboard (environment or `.env`):
 
@@ -575,21 +577,96 @@ storage, raw-archive/checkpoint audit and restore exclusively into new storage.
 A Groq key is optional for analytics and saved history; acceptance tests mock the
 provider and forbid PostgreSQL and network connections.
 
-- Syntax compilation and whitespace checks passed (the Git check accounts for
-  preserved pre-existing CRLF changes). The Git index is empty. No F1 commit or
-  push was made; only the eight approved E3 files were committed as `7fc5726`.
-- No remaining F1 implementation blocker was found. Small-data end-to-end
-  acceptance is ready for S5-F2 review. The application default is still
-  PostgreSQL; Windows execution, live-provider operation, 100K resource acceptance
-  and the separate quarantine-denominator business-policy decision remain open.
+- At original F1 implementation closeout, syntax and whitespace checks passed;
+  the index was empty and defaults remained PostgreSQL. The subsequent authorized
+  closeout reran acceptance and committed exactly the eleven files as `3964db0`.
+  No push was made. F2 below subsequently changes the default.
+- F1 has no remaining implementation blocker. Windows execution, live-provider
+  operation, 100K resource acceptance and the separate quarantine-denominator
+  business-policy decision remain open.
 
-### S5-F2 — Default cutover (PENDING; NOT AUTHORIZED)
+### S5-F2 — SQLite default cutover
 
-Review S5-F1 acceptance before changing the default and aligning existing setup,
-architecture and product documents. No default change or deletion of legacy
-PostgreSQL assets belongs to F1. Windows execution, live provider operation,
-production-scale resource measurements, cloud hosting and the existing
-quarantine-denominator business-policy gate remain outside this acceptance.
+**Status:** COMPLETED / OFFLINE VERIFIED; CLOSEOUT COMMIT AUTHORIZED on 2026-10-29.
+The subsequent autonomous closeout authorizes committing only these 18 files; do not push.
+Focused closeout rerun: **8 passed, 0 failed, 0 skipped** in **4.60 s**,
+with PostgreSQL/network connections blocked and private disposable storage.
+See Git history for the S5-F2 closeout commit.
+
+**Files (18):** `.env.example`, `AGENTS.md`, `ARCHITECTURE.md`,
+`B2B_Manufacturing_Supply_Chain_Automation_PRD.md`, `README.md`, `RULES.md`,
+`BATCH_OPTIMIZATION_PLAN.md`, `config/settings.py`, `dashboard/components.py`,
+`dashboard/sqlite_backend.py`, `database/sqlite_storage.py`,
+`ingestion/folder_watcher.py`, `sqlite_ops/configuration.py`,
+`sqlite_ops/reliability.py`, `tests/dashboard/conftest.py`,
+`tests/sqlite_storage/test_application.py`, `tests/sqlite_storage/test_dashboard.py`,
+and `tests/sqlite_storage/test_default_cutover.py`. Source paths are relative to
+`src/supply_chain_analytics/`; test paths and repository documents are explicit.
+Pre-existing Linux line-ending edits, S3-B files and requirements.txt are preserved.
+
+- `Settings` selects SQLite by default, with a stable home-directory database and
+  separate scratch root. No URL, server, port, database account/password or service
+  startup is needed. Both watcher and dashboard use SQLite without opt-in.
+  A stale `DATABASE_URL` in environment or dotenv cannot select PostgreSQL; an old
+  `SCA_DASHBOARD_BACKEND=postgresql` cannot override the application selection.
+  Explicit `SCA_BACKEND=postgresql` retains legacy code for a reviewed rollback.
+  Old explicit SQLite dashboard path overrides remain supported for compatibility.
+- `python -m supply_chain_analytics.sqlite_ops.configuration initialize` uses the
+  shared settings, creates only new private storage, installs the existing schema
+  exclusively, binds its worker lease and activates WAL. Repeating initialization
+  refuses the existing destination without changing its bytes. `check` validates
+  the configured existing database. Neither normal application startup nor check
+  initializes, replaces or upgrades storage. The lower-level explicit schema CLI
+  remains available for reviewed maintenance.
+- Watcher CLI and dashboard report safe actionable guidance for missing, damaged,
+  foreign and incompatible databases. Guidance contains no driver detail or
+  credentials. Missing data is never silently replaced; restore requires new
+  storage. Existing ACL/path, worker ownership, WAL/FULL, backup and restore guards
+  remain active. Initialization enables dashboard startup before a watcher runs.
+- Full small-data acceptance repeats CSV arrival/startup scan → bounded ETL/DQ →
+  twelve business tables → twenty KPIs → all eight Streamlit pages → mocked Groq
+  generation/history, with no backend opt-in and stale PostgreSQL settings present.
+  Existing acceptance additionally covers restart/recovery, duplicate processing,
+  dashboard filters/refresh, exact replay, competing workers and backup/restore.
+  Source batch maximum 5,000 and internal maximum 128 remain unchanged, as do all
+  DQ/quarantine rules, KPI formulas and response contracts. PostgreSQL code and
+  dependencies remain intact; no production data or protected fixture was changed.
+- Focused verification: **109 passed, 0 failed, 0 skipped** in **62.35 s**.
+  Command: project `.venv` Python with the external offline runner selecting
+  `tests/sqlite_storage/test_default_cutover.py`, `test_application.py`,
+  `test_dashboard.py` and `tests/dashboard`. The runner blocks socket and psycopg
+  connections and uses disposable storage under a verified private local parent.
+  Real security checks were not weakened. All AI inference was mocked.
+- One attempted broader collection stopped before test execution because the
+  untouched legacy `tests/test_folder_watcher.py` unconditionally imports
+  `WindowsApiObserver` on Linux (`ctypes.WinDLL` unavailable). That Windows-only
+  module is excluded from the Linux regression; actual polling watcher acceptance
+  remains included. The corrected broader regression selection adds permanent
+  SQLite, POC loader/KPI/precision, dashboard/KPI, bounded ETL/checkpoint/DQ/scratch/
+  Linux security, offline AI foundation/generation, mocked orchestration, settings
+  and ingestion-service contracts. No PostgreSQL integration suite is selected.
+- Final broader offline regression: **668 passed, 0 failed, 9 skipped** in
+  **385.86 s**. All nine skips are Windows ACL integration on Linux. Selection:
+  `tests/sqlite_storage`, POC `test_kpi.py`, `test_loader.py`,
+  `test_kpi_precision.py`, `tests/dashboard`, `tests/kpi`, ETL
+  `test_batch_checkpoint.py`, `test_batch_pipeline.py`, `test_batch_quality.py`,
+  `test_spool.py`, `test_spool_linux_security.py`, and top-level
+  `test_ai_foundation.py`, `test_ai_generation.py`, `test_orchestration.py`,
+  `test_settings.py`, `test_ingestion_service.py`. The project `.venv` executed
+  `/tmp/sca_e3_tests.py` with this selection; its autouse guards forbid socket/
+  psycopg connections and its disposable private-home root retains real security
+  checks. The excluded Windows-only legacy watcher module is a platform coverage
+  limit, not a failure of the actual application/polling watcher acceptance.
+- Dependency check: **no broken requirements found**. No dependencies were changed.
+  AST parsing passed for all eleven changed/new Python files; whitespace checks
+  passed with CRLF accounted for. Unrelated files were checked byte-for-byte
+  against the initial snapshot. At the original F2 verification, F1 contained exactly eleven files, the Git
+  index was empty, F2 remained uncommitted, and nothing was pushed.
+  Subsequent F2 closeout review and focused verification authorized its commit.
+- S6 100K verification is structurally ready for separate authorization after this
+  cutover; it was not run. There is no remaining S5-F2 implementation blocker. Windows execution, live Groq, production-scale resource
+  measurements, cloud hosting and the separate quarantine-denominator policy
+  decision remain open. No current small-data cutover blocker has been found.
 
 ### S6 — Performance verification and optimization (PENDING; NOT AUTHORIZED)
 
@@ -610,10 +687,10 @@ archive/replay or transfer plan; changing a backend setting alone loses visibili
 of those new records. The unresolved quarantine-denominator policy remains open;
 do not change production validation rules as part of foundation work.
 
-Advance one approved stage at a time. S5-A through S5-E3 are closed and
-committed. Current authorization implements and verifies S5-F1 on disposable
-SQLite files and leaves F1 uncommitted. No PostgreSQL connections/database tests,
-100K run, default cutover or push is included. S5-F2 and S6 retain their own gates.
+Advance one approved stage at a time. S5-A through S5-F1 are closed and
+committed. The subsequent 2026-10-29 closeout authorizes the verified S5-F2 commit.
+No PostgreSQL connections/database tests, real Groq calls, 100K execution or push
+is included. S6 workload execution retains its separate approval gate.
 
 ## Historical plans below — superseded where they conflict with the decision above
 

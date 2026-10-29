@@ -100,3 +100,10 @@ def dashboard_query_stubs(monkeypatch):
 @pytest.fixture
 def empty_run_id():
     return uuid4()
+
+
+@pytest.fixture(autouse=True)
+def legacy_query_contract_backend(monkeypatch):
+    # These tests stub the retained PostgreSQL query contracts. SQLite end-to-end
+    # rendering is exercised independently in tests/sqlite_storage.
+    monkeypatch.setenv('SCA_BACKEND', 'postgresql')

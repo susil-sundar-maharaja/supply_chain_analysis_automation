@@ -169,15 +169,15 @@ def test_fail_closed_and_cleanup(context,monkeypatch):
 
 
 def test_selection_is_explicit_and_no_cross_backend_cache(context,monkeypatch):
-    assert not backend.sqlite_selected()
-    with backend.dashboard_snapshot() as snapshot: assert snapshot is None
+    assert backend.sqlite_selected()
     select_store(monkeypatch,context[0])
     assert queries.get_run_history() == ()
     with context[0].transaction(write=True) as db:
         db.execute("INSERT INTO ingestion_runs(ingestion_run_id,source_type,original_filename,status) VALUES (?,'folder','new.csv','RECEIVED')",(str(uuid4()),))
     assert len(queries.get_run_history()) == 1
-    monkeypatch.setenv('SCA_DASHBOARD_BACKEND','typo')
+    monkeypatch.setenv('SCA_BACKEND','typo')
     with pytest.raises(ValueError): queries.get_run_history()
+    monkeypatch.delenv('SCA_BACKEND')
     monkeypatch.setenv('SCA_DASHBOARD_BACKEND','sqlite')
     monkeypatch.delenv('SCA_DASHBOARD_SQLITE_PATH')
     with pytest.raises(ValueError): queries.get_run_history()

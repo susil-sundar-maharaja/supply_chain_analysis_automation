@@ -1,8 +1,8 @@
-"""Explicit permanent SQLite initialization/open/upgrade, with no default cutover.
+"""Explicit permanent SQLite initialization/open/upgrade for local application storage.
 
 All callers supply an absolute private storage root and a separate scratch root.
 No environment URL is read. Ordinary foundation opens still expect DELETE;
-the opt-in reliability worker explicitly activates and requests WAL.
+the application reliability worker explicitly activates and requests WAL.
 """
 from __future__ import annotations
 
@@ -36,7 +36,7 @@ def _require(condition, message):
 
 def default_database_path() -> Path:
     """Suggested path only; calling this never creates directories or databases."""
-    return Path.home() / '.local/state/supply-chain-analytics/application.sqlite'
+    return Path.home() / 'SupplyChainAnalytics' / 'database' / 'application.sqlite'
 
 
 def encode_utc(value: datetime) -> str:

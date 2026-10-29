@@ -30,11 +30,11 @@ class Settings(BaseSettings):
     )
 
     application_backend: Literal["postgresql", "sqlite"] = Field(
-        default="postgresql", validation_alias="SCA_BACKEND"
+        default="sqlite", validation_alias="SCA_BACKEND"
     )
-    sqlite_path: Path | None = Field(default=None, validation_alias="SCA_SQLITE_PATH")
-    sqlite_root: Path | None = Field(default=None, validation_alias="SCA_SQLITE_ROOT")
-    sqlite_scratch_root: Path | None = Field(default=None, validation_alias="SCA_SQLITE_SCRATCH_ROOT")
+    sqlite_path: Path = Field(default=Path.home() / "SupplyChainAnalytics" / "database" / "application.sqlite", validation_alias="SCA_SQLITE_PATH")
+    sqlite_root: Path = Field(default=Path.home() / "SupplyChainAnalytics" / "database", validation_alias="SCA_SQLITE_ROOT")
+    sqlite_scratch_root: Path = Field(default=Path.home() / "SupplyChainAnalyticsScratch", validation_alias="SCA_SQLITE_SCRATCH_ROOT")
     sqlite_journal_mode: Literal["WAL", "DELETE"] = Field(default="WAL", validation_alias="SCA_SQLITE_JOURNAL_MODE")
 
     @field_validator("sqlite_path", "sqlite_root", "sqlite_scratch_root")
