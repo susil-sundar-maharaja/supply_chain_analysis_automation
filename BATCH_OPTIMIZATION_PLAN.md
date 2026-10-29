@@ -722,6 +722,80 @@ PostgreSQL, paid API calls or production optimization is authorized here.
   `78ac7f7cb9fd6cf8f56993547c6c5e045962520b96e754f610c11c5967829f4d`.
   **Do not rerun 100K under this closeout authorization.**
 
+#### S6 small-workload performance investigation — 2026-10-29
+
+One disposable profile was executed, with production algorithms unchanged and
+network/PostgreSQL/Groq blocked. Input was the first 2,000 frozen-source records
+plus 40 exact copies: **2,040 source, 1,999 accepted, 41 duplicates, zero
+quarantined**, exercising all six observed DQ rule categories and all M4/M5
+stages. There were 16 internal chunks. Database integrity passed; both original
+fixture hashes remained unchanged. No 100K rerun or full-suite rerun occurred.
+
+Evidence: `/home/susil/sca-s6-profile-ravti2vn/report.json`, `cpu.prof`,
+`cpu-summary.txt`, `samples.jsonl`, `sampled-peaks.json`; disposable driver:
+`/tmp/sca_s6_profile.py`. The driver uses the project .venv, real private-path
+security, cProfile, wall/process clocks, /proc I/O and 250-ms resource sampling.
+Setup/intake are outside the profiled processing region; profiling adds overhead.
+
+- Processing **24.346 s wall / 23.677 s CPU** (~97.3% of one core); M4 prepare
+  including checkpoint persistence **18.225 s**, M5 **6.055 s**. Kernel lifetime
+  RSS high-water **181.1 MiB**; sampled RSS 178.5 MiB, private 165.1 MiB, disk
+  11.36 MiB, swap zero. Memory includes imported runtime and profiler state.
+- Scratch reconstruction: `iter_chunks` **6.258 s**, `work_chunk` **3.462 s**
+  (128 calls), together **9.720 s / 39.9%**. Repeated conversion reconstructs
+  raw and typed 69-column frames and invalid masks, then reconstructs working
+  values again. DQ passes and all accepted-row traversals pay these costs.
+- Accepted fingerprints execute **three times**, at build, M4 persistence and
+  M5 input verification: **5.881 s / 24.2%**, including scratch traversal and
+  serialization. Hashlib update itself is only **0.008 s** across the profile;
+  repeated reconstruction/scalar conversion is the cost, not cryptographic SHA.
+- Global DQ **9.849 s** includes local rules 2.949 s, peer staging 1.944 s,
+  canonical duplicates 1.893 s, raw duplicates 1.470 s and IQR flagging 1.317 s.
+  Quantiles themselves total **0.003 s** (48 calls); business conflicts and
+  master mapping total 0.211 s. These stage totals include scratch reads.
+- Coercion **1.625 s**, schema validation **0.574 s**, CSV reading **0.141 s**,
+  byte/record safety scan **0.194 s**, scratch append **1.444 s**.
+- M5 staging **3.840 s** includes **2.441 s** in per-table row conversion
+  (24,180 generator advances, twelve traversals per accepted chunk). M5 SQL
+  dedup/validation 0.028 s, classification 0.006 s and merges 0.103 s.
+- Security tree verification **2.975 s**, including mount verification 1.803 s;
+  these overlap scratch stages. Preserve all guard boundaries and fail-closed
+  behavior. Commit calls **0.567 s** (119 calls); SQLite execute self time
+  **0.302 s**. `executemany` cumulative time includes lazy Python conversion;
+  its 4.239 s must not be interpreted as pure SQLite execution time.
+- Profiled /proc I/O deltas: logical read 64.22 MiB, logical write 44.74 MiB,
+  physical read zero (warm cache), write_bytes 35.86 MiB, cancelled writes
+  5.55 MiB. CPU is close to wall time; neither blocked disk I/O nor transaction
+  synchronization dominates this sample. This does not prove cold-disk behavior.
+
+Ranked recommendations, **not implemented**:
+
+1. **Best first change / largest observed opportunity:** add purpose-specific,
+   bounded scratch iterators so working/accepted passes do not rebuild unused
+   raw/typed/mask frames. Keep <=128 rows, exact dtypes/order/nulls and all current
+   ownership/ACL/mount/identity checks. The 39.9% reconstruction share is an
+   overlapping opportunity ceiling, not a predicted achievable speedup. Risk:
+   moderate; verify dtype, event-order, source-row and fingerprint equivalence.
+2. **Next, substantial CPU opportunity:** optimize accepted canonical serialization
+   and M5 mapping with bounded column/tuple access, precomputed destination
+   positions and codecs, avoiding repeated full-frame iteration. Fingerprint
+   traversals occupy 24.2% and M5 row conversion 10.0%, overlapping item 1.
+   Preserve all three independent verification boundaries, exact canonical bytes,
+   Decimal/date/null contracts and first-source-row precedence. Risk: moderate to
+   high because byte compatibility and persisted transformation identity matter.
+3. **Later, smaller current evidence:** batch peer/duplicate scratch operations
+   after eliminating reconstruction overhead, preserving collision comparisons,
+   source precedence and transaction safety. Peer staging 1.944 s and duplicate
+   stages 3.363 s include reconstruction; net SQL-only savings are unproven.
+   Risk: moderate to high for global DQ and evidence ordering.
+
+Do not prioritize quantile arithmetic, CSV-parser replacement or weaker durability
+from these results. Do not cache away security verification or omit independent
+checkpoint checks. The small frozen-source prefix has fewer IQR peers and smaller
+indexes than 100K, uses warm caches, and was profiled once; percentages locate
+real costs in this workload but are not a 100K speedup prediction. Full 100K replay
+and crash recovery remain open. Any production optimization needs separate approval.
+
 ### Rollback and stage gates
 
 Preserve the recorded commit, PostgreSQL assets, unrelated line-ending changes,
