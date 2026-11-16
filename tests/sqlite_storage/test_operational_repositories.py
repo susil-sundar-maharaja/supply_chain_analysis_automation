@@ -8,7 +8,6 @@ import socket
 import sqlite3
 from uuid import uuid4
 
-import psycopg
 import pytest
 
 from supply_chain_analytics.config.settings import Settings
@@ -25,18 +24,19 @@ from supply_chain_analytics.ai.models import (
     GenerationContractError, ValidatedInsight, InsightFinding, TokenUsage,
 )
 from supply_chain_analytics.kpi.models import AnalyticsFilters
-from tests.ai_generation_support import make_snapshot
-from tests.sqlite_poc.run_restart_parity import fixture_bytes
+from tests.sqlite_fixture_rows import make_snapshot
+from tests.sqlite_fixture_rows import fixture_bytes
 
 
 @pytest.fixture(autouse=True)
 def offline(monkeypatch):
     def forbidden(*args, **kwargs):
         raise AssertionError('SQLite-only test attempted network/PostgreSQL access')
+    from tests.sqlite_fixture_rows import prohibit_postgresql
+    prohibit_postgresql(monkeypatch, forbidden)
     monkeypatch.setattr(socket.socket, 'connect', forbidden)
+    monkeypatch.setattr(socket.socket, 'connect_ex', forbidden)
     monkeypatch.setattr(socket, 'create_connection', forbidden)
-    monkeypatch.setattr(psycopg, 'connect', forbidden)
-    monkeypatch.setattr(psycopg.Connection, 'connect', forbidden)
 
 
 @pytest.fixture

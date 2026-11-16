@@ -173,8 +173,7 @@ def dashboard_snapshot(store=None):
         yield _active.get()
         return
     if store is None and not sqlite_selected():
-        yield None
-        return
+        raise RuntimeError("PostgreSQL dashboard backend is retired; only SQLite is supported.")
     store = store if store is not None else configured_store()
     with store.transaction() as db:
         # Establish the read snapshot before any page or sidebar query.
@@ -192,7 +191,7 @@ def route_query(postgres_query):
     @wraps(postgres_query)
     def query(*args, **kwargs):
         if not sqlite_selected():
-            return postgres_query(*args, **kwargs)
+            raise RuntimeError("PostgreSQL dashboard backend is retired; only SQLite is supported.")
         with dashboard_snapshot() as snapshot:
             return snapshot.call(postgres_query.__name__, *args, **kwargs)
     # Preserve the original cache's clear()/__wrapped__ test and operator APIs.

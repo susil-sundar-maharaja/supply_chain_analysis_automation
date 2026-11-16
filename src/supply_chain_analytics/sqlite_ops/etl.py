@@ -6,16 +6,18 @@ counts and status are persisted in one immediate transaction.
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
+from contextlib import ExitStack
 from itertools import zip_longest
 import json
 from uuid import UUID
 
 from supply_chain_analytics.etl.models import BatchStatus, ETLTechnicalError, ETLRecoveryError, ETLBatchError, ETLResult
-from supply_chain_analytics.etl.repository import ETLInput
+from supply_chain_analytics.etl.contracts import ETLInput
+from supply_chain_analytics.etl.native_identity import transformation_version_native, validate_native_identity
 from supply_chain_analytics.etl.checkpoint import accepted_digest, expected_evidence_digest, _scalar
 from supply_chain_analytics.etl.batch_checkpoint import (
     EVENT_FIELDS, QUARANTINE_FIELDS, event_record, quarantine_record, canonical_record,
-    stream_accepted_digest, scratch_evidence_digest, transformation_version_v2, validate_mask_order,
+    stream_accepted_digest, scratch_evidence_digest, validate_mask_order,
     hash_ordered_evidence, combine_evidence_hashes,
 )
 from supply_chain_analytics.sqlite_ops.store import SQLiteOperationalStore, insert, update_run, now, json_text
@@ -25,6 +27,9 @@ if TYPE_CHECKING:
 
 
 class SQLiteETLRepository:
+    # This development checkout is isolated from the installed production path.
+    transformation_identity = staticmethod(transformation_version_native)
+
     def __init__(self, store: SQLiteOperationalStore) -> None:
         self.store = store
 
@@ -162,6 +167,11 @@ class SQLiteETLRepository:
         source, checkpoint, run = self._header(db, result.ingestion_run_id)
         if checkpoint is None:
             raise ETLRecoveryError('CHECKPOINT_MISSING', 'M4 checkpoint is missing')
+        if batch:
+            validate_native_identity(checkpoint['transformation_version'], result.ingestion_run_id,
+                                     checkpoint['invalid_mask_order'])
+            validate_native_identity(result.checkpoint.transformation_version, result.ingestion_run_id,
+                                     result.checkpoint.invalid_mask_order)
         expected = self._values(result, batch=batch)
         expected['ingestion_run_id'] = result.ingestion_run_id
         if any(checkpoint[key] != value for key, value in expected.items()):
@@ -178,13 +188,20 @@ class SQLiteETLRepository:
             expected_status == 'TRANSFORMING' and run['status'] in {'ANALYTICS_READY','AI_PENDING','COMPLETED'})
         if not valid_state or any(run[key] != value for key, value in expected_counts.items()):
             raise ETLRecoveryError('RUN_COUNTS_MISMATCH', 'Persisted run counts/state differ')
-        for kind, fields, generated in (
-            ('quarantine', QUARANTINE_FIELDS, (quarantine_record(q) for q in self._quarantine_inputs(result, batch))),
-            ('event', EVENT_FIELDS, (event_record(e, row) for e, row in self._event_inputs(result, batch))),
-        ):
-            for stored, wanted in zip_longest(self._records(db, result.ingestion_run_id, kind), generated):
-                if stored is None or wanted is None or canonical_record(stored, fields) != canonical_record(wanted, fields):
-                    raise ETLRecoveryError('DQ_EVIDENCE_MISMATCH', 'Ordered persisted DQ evidence differs')
+        for kind, fields in (('quarantine', QUARANTINE_FIELDS), ('event', EVENT_FIELDS)):
+            # Close suspended scratch sessions before error cleanup can discard
+            # their workspace. Tracebacks may otherwise retain these generators.
+            generated = self._quarantine_inputs(result, batch) if kind == 'quarantine' else self._event_inputs(result, batch)
+            stored_records = self._records(db, result.ingestion_run_id, kind)
+            with ExitStack() as stack:
+                for records in (generated, stored_records):
+                    close = getattr(records, 'close', None)
+                    if close is not None:
+                        stack.callback(close)
+                for stored, item in zip_longest(stored_records, generated):
+                    wanted = quarantine_record(item) if kind == 'quarantine' and item is not None else (event_record(*item) if item is not None else None)
+                    if stored is None or wanted is None or canonical_record(stored, fields) != canonical_record(wanted, fields):
+                        raise ETLRecoveryError('DQ_EVIDENCE_MISMATCH', 'Ordered persisted DQ evidence differs')
         if self._evidence_hash(db, result.ingestion_run_id) != result.checkpoint.dq_sha256:
             raise ETLRecoveryError('DQ_EVIDENCE_MISMATCH', 'Persisted DQ fingerprint differs')
 
@@ -205,7 +222,7 @@ class SQLiteETLRepository:
         dq = scratch_evidence_digest(result.workspace) if batch else expected_evidence_digest(result)
         if ((batch or result.batch_status != BatchStatus.REJECTED) and not m.is_balanced) or accepted != c.accepted_sha256 or dq != c.dq_sha256:
             raise ETLTechnicalError('CHECKPOINT_INVALID', 'M4 handoff differs from its checkpoint')
-        if batch and c.transformation_version != transformation_version_v2(result.ingestion_run_id, validate_mask_order(c.invalid_mask_order)):
+        if batch and c.transformation_version != self.transformation_identity(result.ingestion_run_id, validate_mask_order(c.invalid_mask_order)):
             raise ETLTechnicalError('CHECKPOINT_INVALID', 'V2 transformation identity differs')
         with self.store.transaction(write=True) as db:
             _, existing, run = self._header(db, result.ingestion_run_id)

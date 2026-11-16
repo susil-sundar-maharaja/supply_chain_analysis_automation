@@ -6,12 +6,14 @@ No default database factory, prototype connection or environment URL is used.
 """
 from __future__ import annotations
 
+from dataclasses import replace
+from datetime import date
 import sqlite3
 
 from supply_chain_analytics.kpi.models import (
-    AnalyticsFilters, BreakdownDimension, KPIBreakdown, KPIBundle, KPIContractError,
+    AnalyticsFilters, BreakdownDimension, KPIBreakdown, KPIBundle, KPIContractError, KPIResult,
 )
-from supply_chain_analytics.kpi.service import META
+from supply_chain_analytics.kpi.metadata import META
 from supply_chain_analytics import sqlite_poc_kpi as poc
 from supply_chain_analytics.sqlite_ops.store import SQLiteOperationalStore
 
@@ -38,11 +40,87 @@ class SQLiteKPIService(poc.SQLitePoCKPIService):
         # application bundle must instead observe all four views in ONE snapshot.
         return self._bundle('executive', filters)
 
+    def get_kpi_value(self, kpi_key: str, filters: AnalyticsFilters = AnalyticsFilters()) -> KPIResult:
+        """Read one canonical KPI with the executive filter contract."""
+        poc._validate(filters, 'executive')
+        poc._domain(kpi_key)
+        return self._read_results((kpi_key,), filters, date_column=poc.SPECS[kpi_key].date_column)[0]
+
+    def get_kpi_periods(
+        self, kpi_key: str, filters: AnalyticsFilters, baseline: AnalyticsFilters | None,
+    ) -> tuple[KPIResult, KPIResult | None]:
+        """Read the current and optional baseline KPI in one snapshot."""
+        if kpi_key not in META:
+            raise KPIContractError(f'unknown KPI key {kpi_key!r}')
+        poc._validate(filters, 'executive')
+        if baseline is not None:
+            if (not isinstance(baseline, AnalyticsFilters)
+                    or type(baseline.start_date) is not date or type(baseline.end_date) is not date
+                    or type(filters.start_date) is not date or type(filters.end_date) is not date
+                    or baseline.end_date >= filters.start_date
+                    or baseline != replace(filters, start_date=baseline.start_date, end_date=baseline.end_date)):
+                raise KPIContractError('Baseline must precede the current period and use the same entity filters')
+        current, previous = self._read_periods((kpi_key,), filters, baseline, date_column=poc.SPECS[kpi_key].date_column)
+        return current[0], previous[0] if previous else None
+
+    def get_diagnostic_kpi_periods(
+        self,
+        keys: tuple[str, ...],
+        filters: AnalyticsFilters,
+        baseline: AnalyticsFilters | None,
+    ) -> tuple[dict[str, KPIResult], dict[str, KPIResult] | None]:
+        """Read selected canonical KPIs for diagnostic evaluation in one snapshot.
+
+        All keys must belong to the same underlying analytical view and share the same
+        date column basis. Date predicates are pushed down with single-pass accumulation.
+        """
+        deduped = tuple(dict.fromkeys(keys))
+        if not deduped:
+            raise KPIContractError('At least one KPI key must be requested')
+        for k in deduped:
+            if k not in META:
+                raise KPIContractError(f'unknown KPI key {k!r}')
+        first_spec = poc.SPECS[deduped[0]]
+        for k in deduped[1:]:
+            spec = poc.SPECS[k]
+            if spec.view != first_spec.view or spec.date_column != first_spec.date_column:
+                raise KPIContractError(
+                    f'Diagnostic KPI keys must share view and date column: {deduped[0]!r} uses '
+                    f'({first_spec.view}, {first_spec.date_column}), but {k!r} uses '
+                    f'({spec.view}, {spec.date_column})'
+                )
+        domain = poc._domain(deduped[0])
+        poc._validate(filters, domain)
+        if baseline is not None:
+            if (not isinstance(baseline, AnalyticsFilters)
+                    or type(baseline.start_date) is not date or type(baseline.end_date) is not date
+                    or type(filters.start_date) is not date or type(filters.end_date) is not date
+                    or baseline.end_date >= filters.start_date
+                    or baseline != replace(filters, start_date=baseline.start_date, end_date=baseline.end_date)):
+                raise KPIContractError('Baseline must precede the current period and use the same entity filters')
+        current, previous = self._read_periods(
+            deduped, filters, baseline, date_column=first_spec.date_column,
+        )
+        curr_dict = {res.key: res for res in current}
+        prev_dict = {res.key: res for res in previous} if previous is not None else None
+        return curr_dict, prev_dict
+
     def _bundle(self, domain: str, filters: AnalyticsFilters) -> KPIBundle:
         poc._validate(filters, domain)
         keys = tuple(key for key in META if domain == 'executive' or poc._domain(key) == domain)
+        return KPIBundle(domain, filters, self._read_results(keys, filters))
+
+    def _read_results(self, keys: tuple[str, ...], filters: AnalyticsFilters, *, date_column: str | None = None) -> tuple[KPIResult, ...]:
+        current, previous = self._read_periods(keys, filters, poc._previous(filters), date_column=date_column)
+        if previous is None:
+            return current
+        return tuple(poc._comparison(item, prior) for item, prior in zip(current, previous, strict=True))
+
+    def _read_periods(
+        self, keys: tuple[str, ...], filters: AnalyticsFilters, previous_filters: AnalyticsFilters | None,
+        *, date_column: str | None = None,
+    ) -> tuple[tuple[KPIResult, ...], tuple[KPIResult, ...] | None]:
         current = {key: poc._Aggregate() for key in keys}
-        previous_filters = poc._previous(filters)
         previous = {key: poc._Aggregate() for key in keys} if previous_filters else None
         views = dict.fromkeys(poc.SPECS[key].view for key in keys)
         with self._store.transaction() as db:
@@ -50,6 +128,14 @@ class SQLiteKPIService(poc.SQLitePoCKPIService):
             for view in views:
                 view_keys = tuple(key for key in keys if poc.SPECS[key].view == view)
                 where, params = poc._where(view, filters)
+                if date_column is not None and filters.start_date is not None:
+                    # Apply to the view output so delivery retains every leg of the order line.
+                    conditions = [f'{date_column} BETWEEN ? AND ?', f'{date_column} IS NULL']
+                    params.extend((filters.start_date.isoformat(), filters.end_date.isoformat()))
+                    if previous_filters is not None:
+                        conditions.append(f'{date_column} BETWEEN ? AND ?')
+                        params.extend((previous_filters.start_date.isoformat(), previous_filters.end_date.isoformat()))
+                    where += (' AND ' if where else ' WHERE ') + '(' + ' OR '.join(conditions) + ')'
                 cursor = poc._execute(db, f'SELECT * FROM {view}{where}', params)
                 try:
                     # Bounded fetchmany pages; one pass per view accumulates both
@@ -66,11 +152,10 @@ class SQLiteKPIService(poc.SQLitePoCKPIService):
                     raise
                 finally:
                     cursor.close()
-        results = tuple(poc._comparison(
-            poc._result(key, filters, current[key]),
-            poc._result(key, previous_filters, previous[key]) if previous is not None else None,
-        ) for key in keys)
-        return KPIBundle(domain, filters, results)
+        current_results = tuple(poc._result(key, filters, current[key]) for key in keys)
+        previous_results = (tuple(poc._result(key, previous_filters, previous[key]) for key in keys)
+                            if previous is not None else None)
+        return current_results, previous_results
 
     def get_kpi_breakdown(
         self, kpi_key: str, dimension: BreakdownDimension,

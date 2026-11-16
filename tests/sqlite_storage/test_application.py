@@ -17,8 +17,8 @@ from supply_chain_analytics.database.sqlite_schema import OPERATIONAL_TABLES
 from supply_chain_analytics.database.sqlite_storage import SQLiteStorageError
 from supply_chain_analytics.etl.schemas import CANONICAL_COLUMNS
 from supply_chain_analytics.ingestion import folder_watcher
-from supply_chain_analytics.loading.repository import DATABASE_SPECS
-from supply_chain_analytics.orchestration.worker import ManualRecoveryRequired
+from supply_chain_analytics.loading.contracts import DATABASE_SPECS
+from supply_chain_analytics.orchestration.core import ManualRecoveryRequired
 from supply_chain_analytics.sqlite_ops.ai import SQLiteAIInsightRepository
 from supply_chain_analytics.sqlite_ops.backup import create_backup, restore_backup
 from supply_chain_analytics.sqlite_ops.configuration import configured_store
@@ -28,8 +28,62 @@ from supply_chain_analytics.sqlite_ops.reliability import SQLiteWorker, WorkerOw
 from supply_chain_analytics.sqlite_ops.store import SQLiteOperationalStore
 from tests.sqlite_storage.test_kpi import tmp_path, context, offline
 from tests.sqlite_storage.test_processing import state
-from tests.sqlite_poc.run_small_parity import fixture_rows
-from tests.test_ai_generation import fake_provider, response, status_error
+from tests.sqlite_fixture_rows import fixture_rows
+# Original SDK fakes, kept local to avoid importing legacy service test modules.
+import json
+from types import SimpleNamespace
+import httpx
+from groq import APIStatusError, RateLimitError
+from pydantic import SecretStr
+from supply_chain_analytics.ai.provider import GroqProvider
+from tests.sqlite_fixture_rows import sdk_response
+
+class FakeCompletions:
+    def __init__(self, replies):
+        self.replies = list(replies)
+        self.calls = []
+
+    def create(self, **kwargs):
+        self.calls.append(kwargs)
+        reply = self.replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+def fake_provider(*replies, sleep=None):
+    completions = FakeCompletions(replies)
+    client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+    provider = GroqProvider(SecretStr("synthetic-test-key"), client=client,
+                            sleep=sleep or (lambda _: None))
+    return provider, completions
+
+def response(payload=None, **kwargs):
+    return sdk_response(json.dumps(coded_insight() if payload is None else payload), **kwargs)
+
+def coded_finding(**changes):
+    value = {
+        "observation_code": "EXEC_KPI_AVAILABLE",
+        "uncertainty_code": "NONE",
+        "evidence_ids": ["kpi:otif_pct"],
+    }
+    value.update(changes)
+    return value
+
+def coded_insight(**changes):
+    value = {
+        "executive_summary": coded_finding(), "positive_signals": [], "risks": [],
+        "possible_drivers": [], "recommended_checks": [],
+        "data_quality_caveats": [],
+    }
+    value.update(changes)
+    return value
+
+def status_error(code, retry_after=None):
+    request = httpx.Request("POST", "https://synthetic.invalid/chat")
+    headers = {"retry-after": retry_after} if retry_after is not None else {}
+    received = httpx.Response(code, request=request, headers=headers)
+    cls = RateLimitError if code == 429 else APIStatusError
+    return cls("synthetic error body that must never escape", response=received, body={})
 
 
 @pytest.fixture
@@ -42,9 +96,8 @@ def application(context, monkeypatch):
         folder_watcher_poll_interval_seconds=.02))
     def forbidden(*a, **kw):
         pytest.fail('SQLite application attempted to construct PostgreSQL engine')
-    monkeypatch.setattr(folder_watcher, 'create_database_engine', forbidden)
-    monkeypatch.setattr(queries, 'create_database_engine', forbidden)
-    monkeypatch.setattr(queries, 'database_connection', forbidden)
+    # Guard the SQLite selector without importing the legacy engine factory.
+    monkeypatch.setattr(queries, '_legacy', forbidden)
     return store, settings
 
 
@@ -105,7 +158,7 @@ def test_csv_automatic_folder_to_all_pages_tables_kpis_ai_and_restart(applicatio
         assert len(SQLiteKPIService(active).get_executive_kpis().results) == 20
         select_application(monkeypatch, active, settings)
         provider, sdk = fake_provider(response())
-        monkeypatch.setattr('supply_chain_analytics.ai.service.GroqProvider', lambda key: provider)
+        monkeypatch.setattr('supply_chain_analytics.ai.generation_core.GroqProvider', lambda key: provider)
         app = AppTest.from_file(str(PAGES_DIR.parent/'app.py'), default_timeout=30).run()
         assert not app.exception and not app.error and app.dataframe
         assert app.session_state['dashboard_has_successful_load']

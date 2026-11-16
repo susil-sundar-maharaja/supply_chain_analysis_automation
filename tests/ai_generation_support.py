@@ -5,9 +5,9 @@ from decimal import Decimal
 from types import SimpleNamespace
 from uuid import uuid4
 
-from supply_chain_analytics.ai.evidence import assemble_evidence
+from supply_chain_analytics.ai.evidence_core import assemble_evidence
 from supply_chain_analytics.kpi.models import AnalyticsFilters, KPIBundle, KPIResult
-from supply_chain_analytics.kpi.service import META
+from supply_chain_analytics.kpi.metadata import META
 
 
 class FakeM6:

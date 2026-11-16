@@ -18,13 +18,14 @@ import pandas as pd
 from supply_chain_analytics.etl.batch_checkpoint import (
     BatchCheckpoint, EVENT_FIELDS, QUARANTINE_FIELDS, canonical_record,
     event_record, process_mask_order, quarantine_record, scratch_evidence_digest,
-    settings_digest, stream_accepted_digest, transformation_version_v2,
+    settings_digest, stream_accepted_digest,
     validate_mask_order,
 )
 from supply_chain_analytics.etl.batch_quality import (
     BatchReconciliation, evaluate_batch_quality,
 )
 from supply_chain_analytics.etl.models import BatchStatus, ETLBatchError
+from supply_chain_analytics.etl.native_identity import transformation_version_native
 from supply_chain_analytics.etl.schemas import (
     BOOLEAN_COLUMNS, CANONICAL_COLUMNS, CoercionResult,
     normalize_and_coerce, validate_typed_dataframe,
@@ -38,7 +39,7 @@ from supply_chain_analytics.loading.mapper import (
     TIMESTAMP_DESTINATIONS, encode_database_value, mapped_source_columns,
 )
 from supply_chain_analytics.loading.models import LoadConflictError, LoadContractError
-from supply_chain_analytics.loading.repository import DATABASE_SPECS, FK_REQUIREMENTS
+from supply_chain_analytics.loading.contracts import DATABASE_SPECS, FK_REQUIREMENTS
 from supply_chain_analytics.sqlite_poc_schema import (
     connect_prototype, encode_bool, encode_date, encode_id,
     encode_scaled_decimal, encode_timestamp, encode_uuid,
@@ -365,7 +366,7 @@ class SQLitePOCLoader:
                 raise ValueError("quarantine evidence count differs")
             checkpoint = BatchCheckpoint(
                 accepted_hash, scratch_evidence_digest(workspace),
-                transformation_version_v2(run_id, order),
+                transformation_version_native(run_id, order),
                 settings_digest(self.max_quarantine_ratio), order, events,
             )
             return workspace, quality, checkpoint

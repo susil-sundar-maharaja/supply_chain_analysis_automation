@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import ExitStack
 from datetime import date
+import os
 from pathlib import Path
 from typing import Any
 
@@ -27,8 +28,6 @@ from supply_chain_analytics.dashboard.state import (
 PAGES_DIR = Path(__file__).resolve().parent / "pages"
 NAVIGATION = (
     ("Executive Overview", "executive.py", ":material/space_dashboard:"),
-    ("Manufacturing", "manufacturing.py", ":material/factory:"),
-    ("Inventory", "inventory.py", ":material/inventory_2:"),
     ("Delivery & Freight", "delivery_freight.py", ":material/local_shipping:"),
     ("Customer & Product", "customer_product.py", ":material/groups:"),
     ("Data Quality", "data_quality.py", ":material/verified:"),
@@ -67,6 +66,7 @@ def _reset_filters(page_title: str) -> None:
         st.session_state[f"filter_{field}"] = []
 
 
+@st.fragment(run_every="5s")
 def _show_freshness() -> None:
     st.session_state["dashboard_has_successful_load"] = None
     try:
@@ -85,6 +85,13 @@ def _show_freshness() -> None:
             st.write("No ingestion runs recorded")
         else:
             st.write(f"Latest run: **{latest['status']}**")
+            if latest.get("source_row_count") is not None:
+                st.caption(f"Source rows: {latest['source_row_count']:,}")
+            counts = [(label, latest.get(key)) for label, key in (
+                ("Accepted", "accepted_row_count"), ("Quarantined", "quarantined_row_count"),
+                ("Duplicates", "duplicate_row_count")) if latest.get(key) is not None]
+            if counts:
+                st.caption(" · ".join(f"{label}: {value:,}" for label, value in counts))
         if successful is None:
             st.caption("No successful analytics load is recorded yet.")
         elif successful["completed_at"] is None:
@@ -93,6 +100,22 @@ def _show_freshness() -> None:
             st.caption(f"Last successful analytics refresh: {format_timestamp(successful['completed_at'])}")
         if freshness["stale"]:
             st.warning("A newer run is incomplete or failed. Displayed analytics reflect the last successful analytical load.")
+
+
+def _desktop_controls() -> None:
+    from supply_chain_analytics.dashboard.desktop import request
+    try:
+        state = request(Path(os.environ["SCA_DESKTOP_RUNTIME"]))
+        st.caption("Folder processing: " + state["processing"])
+        if state["processing"] == "external worker":
+            st.caption("A separately started worker continues after this dashboard stops.")
+        else:
+            st.caption("Closing this tab keeps processing active. Stop application to exit fully.")
+        if st.button("Stop application", key="desktop_stop"):
+            request(Path(os.environ["SCA_DESKTOP_RUNTIME"]), "stop")
+            st.info("Stopping the dashboard and waiting for current processing to finish.")
+    except (OSError, ValueError):
+        st.caption("Application is stopping or its launcher is unavailable.")
 
 
 def _load_filter_options(page_title: str) -> dict[str, Any] | None:
@@ -184,6 +207,8 @@ def _render_dashboard(page) -> None:
         st.title("Supply Chain")
         st.caption("Manufacturing analytics")
         _show_freshness()
+        if os.environ.get("SCA_DESKTOP_RUNTIME"):
+            _desktop_controls()
         if st.button("Refresh data", icon=":material/refresh:", width="stretch"):
             st.cache_data.clear()
             st.rerun()

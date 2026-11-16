@@ -1,4 +1,4 @@
-"""Deterministic M6 KPI query service."""
+"""Deterministic KPI models and public contracts."""
 
 from supply_chain_analytics.kpi.models import (
     AnalyticsFilters,
@@ -10,7 +10,6 @@ from supply_chain_analytics.kpi.models import (
     KPITrendPoint,
     TrendInterval,
 )
-from supply_chain_analytics.kpi.service import KPIService
 
 __all__ = [
     "AnalyticsFilters",
@@ -19,8 +18,6 @@ __all__ = [
     "KPIBundle",
     "KPIContractError",
     "KPIResult",
-    "KPIService",
     "KPITrendPoint",
     "TrendInterval",
 ]
-

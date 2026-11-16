@@ -14,7 +14,7 @@ from supply_chain_analytics.ai.models import (
 )
 from supply_chain_analytics.ai.prompts import PROMPT_VERSION, OUTPUT_SCHEMA_VERSION
 from supply_chain_analytics.ai.provider import MODEL_ID
-from supply_chain_analytics.ai.service import GenerationOutcome
+from supply_chain_analytics.ai.generation_core import GenerationOutcome
 from supply_chain_analytics.dashboard import ai_adapter
 from supply_chain_analytics.dashboard.app import PAGES_DIR
 from supply_chain_analytics.kpi.models import AnalyticsFilters
@@ -26,7 +26,7 @@ from supply_chain_analytics.sqlite_ops.ingestion import SQLiteIngestionRepositor
 from supply_chain_analytics.sqlite_ops.reliability import SQLiteWorker
 from tests.sqlite_storage.test_kpi import tmp_path, context, permanent, kpi_database, offline
 from tests.sqlite_storage.test_dashboard import select_store
-from tests.test_ai_generation import fake_provider, response, status_error
+from tests.sqlite_fixture_rows import fake_provider, response, status_error
 
 
 @pytest.fixture
@@ -204,7 +204,7 @@ def test_dashboard_generation_and_persistent_history(ready,monkeypatch):
     store, settings, run = ready
     select_store(monkeypatch,store)
     provider, sdk = fake_provider(response())
-    monkeypatch.setattr('supply_chain_analytics.ai.service.GroqProvider',lambda key:provider)
+    monkeypatch.setattr('supply_chain_analytics.ai.generation_core.GroqProvider',lambda key:provider)
     app = AppTest.from_file(str(PAGES_DIR.parent/'app.py'),default_timeout=30).run()
     app.switch_page('pages/ai_insights.py').run()
     assert not app.exception and not app.error

@@ -3,8 +3,6 @@ from supply_chain_analytics.dashboard.app import NAVIGATION
 
 EXPECTED_PAGES = (
     "Executive Overview",
-    "Manufacturing",
-    "Inventory",
     "Delivery & Freight",
     "Customer & Product",
     "Data Quality",
@@ -13,8 +11,11 @@ EXPECTED_PAGES = (
 )
 
 
-def test_navigation_has_exact_eight_page_contract() -> None:
-    assert tuple(title for title, _, _ in NAVIGATION) == EXPECTED_PAGES
+def test_navigation_has_exact_six_page_contract() -> None:
+    titles = tuple(title for title, _, _ in NAVIGATION)
+    assert titles == EXPECTED_PAGES
+    assert "Manufacturing" not in titles
+    assert "Inventory" not in titles
 
 
 def test_business_kpi_calls_are_confined_to_dashboard_query_adapter() -> None:

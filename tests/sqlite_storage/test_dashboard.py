@@ -23,8 +23,7 @@ from tests.sqlite_storage.test_processing import register
 def no_postgres(monkeypatch):
     def forbidden(*a, **kw):
         pytest.fail('SQLite dashboard attempted PostgreSQL access')
-    monkeypatch.setattr(queries, 'create_database_engine', forbidden)
-    monkeypatch.setattr(queries, 'database_connection', forbidden)
+    monkeypatch.setattr(queries, '_legacy', forbidden)
     monkeypatch.delenv('SCA_DASHBOARD_BACKEND', raising=False)
 
 

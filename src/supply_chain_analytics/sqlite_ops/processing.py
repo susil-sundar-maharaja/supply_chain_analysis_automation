@@ -13,14 +13,15 @@ from uuid import UUID
 from supply_chain_analytics.config.settings import Settings
 from supply_chain_analytics.etl.batch_pipeline import BatchETLPipeline, BatchHandoff
 from supply_chain_analytics.etl.batch_checkpoint import (
-    BatchCheckpoint, settings_digest, transformation_version_v2,
+    BatchCheckpoint, settings_digest,
     validate_mask_order, stream_accepted_digest, scratch_evidence_digest,
 )
+from supply_chain_analytics.etl.native_identity import validate_native_identity
 from supply_chain_analytics.etl.batch_quality import BatchReconciliation
 from supply_chain_analytics.etl.models import BatchStatus, ETLRecoveryError
 from supply_chain_analytics.etl.pipeline import ETLPipeline
 from supply_chain_analytics.etl.spool import validate_v2_csv_record_bytes, _safe_component
-from supply_chain_analytics.loading.repository import DATABASE_SPECS
+from supply_chain_analytics.loading.contracts import DATABASE_SPECS
 from supply_chain_analytics.loading.models import LoadContractError
 from supply_chain_analytics.sqlite_poc_loader import (
     SQLitePOCLoader, PrototypeSource, PrototypeLoadResult, PrototypeTableResult,
@@ -67,6 +68,10 @@ class SQLiteBusinessLoader:
     def load(self, handoff: BatchHandoff) -> PrototypeLoadResult:
         if handoff.batch_status != BatchStatus.READY_FOR_LOADING or not handoff.reconciliation.is_balanced:
             raise LoadContractError('ETL_RESULT_NOT_READY', 'M5 requires a balanced loadable M4 handoff')
+        validate_native_identity(handoff.checkpoint.transformation_version, handoff.ingestion_run_id,
+                                 handoff.checkpoint.invalid_mask_order)
+        if handoff.checkpoint.settings_sha256 != settings_digest(self.settings.etl_max_quarantine_ratio):
+            raise ETLRecoveryError('SETTINGS_CHANGED', 'M5 settings identity differs')
         source = PrototypeSource(handoff.etl_input.archived_path, handoff.etl_input.checksum_sha256,
                                  handoff.etl_input.file_size_bytes)
         # Application intake persists an archive/ prefix; use the M4 resolver
@@ -142,8 +147,7 @@ class SQLiteBatchProcessor:
             order = validate_mask_order(checkpoint['invalid_mask_order'])
         except (TypeError, ValueError) as exc:
             raise ETLRecoveryError('MASK_ORDER_INVALID', 'Persisted mask order is invalid') from exc
-        if checkpoint['transformation_version'] != transformation_version_v2(run_id, order):
-            raise ETLRecoveryError('TRANSFORMATION_CHANGED', 'Completed run transformation identity differs')
+        validate_native_identity(checkpoint['transformation_version'], run_id, order)
         if checkpoint['settings_sha256'] != settings_digest(self.settings.etl_max_quarantine_ratio):
             raise ETLRecoveryError('SETTINGS_CHANGED', 'Completed run settings identity differs')
         legacy = ETLPipeline(self.settings, self.repository)

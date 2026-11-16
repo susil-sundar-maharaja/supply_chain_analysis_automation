@@ -6,9 +6,9 @@ from dataclasses import dataclass
 import sqlite3
 from uuid import UUID
 
-from supply_chain_analytics.ai.evidence import assemble_evidence
+from supply_chain_analytics.ai.evidence_core import assemble_evidence
 from supply_chain_analytics.ai.models import EvidenceContractError, EvidenceSnapshot
-from supply_chain_analytics.ai.service import AIInsightService, InsightProvider
+from supply_chain_analytics.ai.generation_core import AIInsightServiceCore, InsightProvider
 from supply_chain_analytics.config.settings import Settings
 from supply_chain_analytics.kpi.models import AnalyticsFilters
 from supply_chain_analytics.sqlite_ops.ai import SQLiteAIInsightRepository
@@ -52,7 +52,7 @@ def build_sqlite_evidence(
                                  tuple(tuple(row) for row in dq))
 
 
-class SQLiteAIInsightService(AIInsightService):
+class SQLiteAIInsightService(AIInsightServiceCore):
     """Reuse M8 provider, validation, identity and safe outcome handling unchanged.
 
     The evidence reader closes before the transactional claim; claim commits

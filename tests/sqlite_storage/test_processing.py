@@ -7,7 +7,6 @@ import socket
 from uuid import uuid4
 
 import pandas as pd
-import psycopg
 import pytest
 
 from supply_chain_analytics.config.settings import Settings
@@ -19,24 +18,25 @@ from supply_chain_analytics.etl.models import BatchStatus, ETLRecoveryError, ETL
 from supply_chain_analytics.etl.pipeline import ETLPipeline, _ReadOnlyReplayRepository
 from supply_chain_analytics.etl.schemas import CANONICAL_COLUMNS
 from supply_chain_analytics.etl import spool
-from supply_chain_analytics.loading.repository import DATABASE_SPECS
+from supply_chain_analytics.loading.contracts import DATABASE_SPECS
 from supply_chain_analytics.loading.models import LoadContractError, LoadConflictError
 from supply_chain_analytics.sqlite_ops.store import SQLiteOperationalStore
 from supply_chain_analytics.sqlite_ops.ingestion import SQLiteIngestionRepository
 from supply_chain_analytics.sqlite_ops.etl import SQLiteETLRepository
 from supply_chain_analytics.sqlite_ops.processing import SQLiteBatchProcessor, SQLiteBusinessLoader
 from supply_chain_analytics.sqlite_ops import processing
-from tests.sqlite_poc.run_small_parity import fixture_rows
+from tests.sqlite_fixture_rows import fixture_rows
 
 
 @pytest.fixture(autouse=True)
 def offline(monkeypatch):
     def forbidden(*args, **kwargs):
         raise AssertionError('S5-C prohibits PostgreSQL/network access')
+    from tests.sqlite_fixture_rows import prohibit_postgresql
+    prohibit_postgresql(monkeypatch, forbidden)
     monkeypatch.setattr(socket.socket, 'connect', forbidden)
+    monkeypatch.setattr(socket.socket, 'connect_ex', forbidden)
     monkeypatch.setattr(socket, 'create_connection', forbidden)
-    monkeypatch.setattr(psycopg, 'connect', forbidden)
-    monkeypatch.setattr(psycopg.Connection, 'connect', forbidden)
 
 
 @pytest.fixture

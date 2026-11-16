@@ -8,7 +8,7 @@ from pathlib import Path
 from queue import Full, Queue
 import signal
 from threading import Event, Lock, Thread
-from typing import Any
+from typing import Any, TYPE_CHECKING
 
 from watchdog.events import FileSystemEvent, FileSystemEventHandler
 from watchdog.observers import Observer
@@ -16,12 +16,13 @@ from watchdog.observers.api import BaseObserver
 from watchdog.observers.polling import PollingObserver
 
 from supply_chain_analytics.config.settings import Settings, get_settings
-from supply_chain_analytics.database.connection import create_database_engine
 from supply_chain_analytics.ingestion.errors import IngestionError
-from supply_chain_analytics.ingestion.repository import IngestionRepository
-from supply_chain_analytics.ingestion.service import IngestionService
-from supply_chain_analytics.orchestration.worker import PipelineWorker, WorkerUnavailable
+from supply_chain_analytics.orchestration.core import WorkerUnavailable
 from supply_chain_analytics.utils.logging_config import configure_logging
+
+if TYPE_CHECKING:
+    from supply_chain_analytics.ingestion.service import IngestionService
+    from supply_chain_analytics.sqlite_ops.orchestration import SQLitePipelineWorker
 
 
 LOGGER = logging.getLogger(__name__)
@@ -180,21 +181,19 @@ def create_observer(settings: Settings) -> BaseObserver:
 
 
 def create_watcher(settings: Settings) -> tuple[FolderWatcher, Any]:
-    """Build one selected backend; never initialize storage or fall back."""
-    if settings.application_backend == "sqlite":
-        if settings.sqlite_journal_mode != "WAL":
-            raise ValueError("SQLite automation requires WAL journal policy")
-        from supply_chain_analytics.sqlite_ops.configuration import configured_store
-        from supply_chain_analytics.sqlite_ops.orchestration import SQLitePipelineWorker
-        from supply_chain_analytics.sqlite_ops.ingestion import SQLiteIngestionRepository
-        from supply_chain_analytics.sqlite_ops.intake import SQLiteIngestionService
-        worker = SQLitePipelineWorker(configured_store(settings), settings)
-        return FolderWatcher(settings,
-            SQLiteIngestionService(settings, SQLiteIngestionRepository(worker.store)),
-            pipeline_worker=worker), None
-    engine = create_database_engine(settings)
-    return FolderWatcher(settings, IngestionService(settings, IngestionRepository(engine)),
-        pipeline_worker=PipelineWorker(engine, settings)), engine
+    """Build SQLite backend; unsupported backend selection must fail clearly."""
+    if settings.application_backend != "sqlite":
+        raise ValueError(f"Unsupported backend {settings.application_backend!r}; only 'sqlite' is supported.")
+    if settings.sqlite_journal_mode != "WAL":
+        raise ValueError("SQLite automation requires WAL journal policy")
+    from supply_chain_analytics.sqlite_ops.configuration import configured_store
+    from supply_chain_analytics.sqlite_ops.orchestration import SQLitePipelineWorker
+    from supply_chain_analytics.sqlite_ops.ingestion import SQLiteIngestionRepository
+    from supply_chain_analytics.sqlite_ops.intake import SQLiteIngestionService
+    worker = SQLitePipelineWorker(configured_store(settings), settings)
+    return FolderWatcher(settings,
+        SQLiteIngestionService(settings, SQLiteIngestionRepository(worker.store)),
+        pipeline_worker=worker), None
 
 
 def _run() -> int:

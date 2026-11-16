@@ -15,7 +15,7 @@ from supply_chain_analytics.kpi.models import (
     AnalyticsFilters, BreakdownDimension, KPIBreakdown, KPIBundle,
     KPIContractError, KPIResult, KPITrendPoint, TrendInterval,
 )
-from supply_chain_analytics.kpi.service import META
+from supply_chain_analytics.kpi.metadata import META
 from supply_chain_analytics.sqlite_poc_schema import connect_prototype, decode_scaled_decimal
 
 

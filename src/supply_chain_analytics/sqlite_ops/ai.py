@@ -6,8 +6,8 @@ import json
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
-from supply_chain_analytics.ai.repository import (
-    LEASE_SECONDS, MAX_FILTERED_VARIANTS, _utc_now, _unfiltered_hash, _record,
+from supply_chain_analytics.ai.persistence_contracts import (
+    LEASE_SECONDS, MAX_FILTERED_VARIANTS, _utc_now, _unfiltered_hash, _record, validate_claim,
 )
 from supply_chain_analytics.ai.models import (
     ClaimDisposition, ClaimResult, GenerationContractError, EvidenceSnapshot,
@@ -59,11 +59,7 @@ class SQLiteAIInsightRepository:
 
     def claim(self, snapshot: EvidenceSnapshot, identity: GenerationRequestIdentity, *, now: datetime | None = None, automatic: bool = False) -> ClaimResult:
         current = _utc_now(now)
-        if (snapshot.associated_run_id != identity.run_id or snapshot.filter_hash != identity.filter_hash or
-                snapshot.evidence_hash != identity.evidence_hash):
-            raise GenerationContractError('request identity does not match evidence')
-        if len(snapshot.canonical_bytes) > 16384:
-            raise GenerationContractError('evidence exceeds persistence limit')
+        validate_claim(snapshot, identity)
         with self.store.transaction(write=True) as db:
             row = db.execute('SELECT status FROM ingestion_runs WHERE ingestion_run_id=?', (str(identity.run_id),)).fetchone()
             if row is None or row['status'] not in {'ANALYTICS_READY','AI_PENDING','COMPLETED'}:

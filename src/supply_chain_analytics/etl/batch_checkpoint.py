@@ -13,8 +13,6 @@ from uuid import UUID
 import numpy as np
 import pandas as pd
 import pandera
-import sqlalchemy
-import psycopg
 
 from supply_chain_analytics.etl.checkpoint import _json, _scalar, settings_digest
 from supply_chain_analytics.etl.models import ETLTechnicalError
@@ -75,6 +73,10 @@ def process_mask_order() -> tuple[str, ...]:
 
 
 def transformation_version_v2(run_id: UUID, mask_order: Iterable[str]) -> str:
+    # Legacy identity only; native serialization imports need no PostgreSQL packages.
+    import sqlalchemy
+    import psycopg
+
     order = validate_mask_order(mask_order)
     root = Path(__file__).resolve().parent
     logic = hashlib.sha256(b"m4-transform-v2\n")

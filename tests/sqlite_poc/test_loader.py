@@ -16,7 +16,7 @@ import pytest
 from supply_chain_analytics.etl import spool
 from supply_chain_analytics.etl.schemas import CANONICAL_COLUMNS
 from supply_chain_analytics.loading.mapper import FRAME_SPECS, NUMERIC_CONTRACTS
-from supply_chain_analytics.loading.repository import DATABASE_SPECS, FK_REQUIREMENTS
+from supply_chain_analytics.loading.contracts import DATABASE_SPECS, FK_REQUIREMENTS
 from supply_chain_analytics.loading.models import LoadConflictError
 from supply_chain_analytics import sqlite_poc_loader
 from supply_chain_analytics.sqlite_poc_loader import PrototypeSource, SQLitePOCLoader
@@ -318,8 +318,8 @@ def loader_case(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
 
 def _raw_for_loader(count: int) -> pd.DataFrame:
-    sample = Path(__file__).resolve().parents[2] / "data/sample/manufacturing_supply_chain_100k.csv"
-    first = pd.read_csv(sample, nrows=1, dtype="string", keep_default_na=False, na_filter=False)
+    from tests.sqlite_fixture_rows import fixture_rows
+    first = pd.DataFrame([fixture_rows()[0]], dtype="string")
     rows = pd.concat([first] * count, ignore_index=True)
     for offset in range(count):
         serial = 9_000_001 + offset
@@ -510,6 +510,10 @@ def test_poc_replay_idempotency_and_checkpoint_identity(loader_case, monkeypatch
     run = uuid4()
     loader = _new_loader(loader_case)
     first = loader.load(run, source)
+    from supply_chain_analytics.etl.native_identity import transformation_version_native
+    assert first.checkpoint.transformation_version == transformation_version_native(
+        run, first.checkpoint.invalid_mask_order,
+    )
     before = _counts(database)
     monkeypatch.setattr(sqlite_poc_loader, "process_mask_order", lambda: (_ for _ in ()).throw(
         AssertionError("replay must use saved mask order")
@@ -556,3 +560,35 @@ def test_poc_mapping_rejects_timestamp_or_date_precision_loss() -> None:
         sqlite_poc_loader._encoded_cell(
             "orders", "order_date", pd.Timestamp("2026-01-01T01:02:03")
         )
+
+
+def test_poc_rejects_stale_transformation_without_rewriting_checkpoint(loader_case) -> None:
+    database, archive, _ = loader_case
+    source = _archive_source(archive, _raw_for_loader(3))
+    run = uuid4()
+    loader = _new_loader(loader_case)
+    first = loader.load(run, source)
+    counts = _counts(database)
+    # A changed source/runtime identity is never migrated or accepted by replay.
+    stale = replace(first.checkpoint, transformation_version="m4-v2:" + "0" * 64 + ":" +
+                    first.checkpoint.transformation_version.split(":")[2])
+    with pytest.raises(ValueError, match="checkpoint identity"):
+        loader.load(run, source, expected_checkpoint=stale)
+    db = connect_prototype(database)
+    try:
+        original = db.execute("SELECT * FROM prototype_runs").fetchone()
+        db.execute("UPDATE prototype_runs SET transformation_version = ?",
+                   (stale.transformation_version,))
+        db.commit()
+        persisted = db.execute("SELECT * FROM prototype_runs").fetchone()
+    finally:
+        db.close()
+    with pytest.raises(ValueError, match="prototype run identity"):
+        loader.load(run, source)
+    assert _counts(database) == counts
+    db = connect_prototype(database)
+    try:
+        assert db.execute("SELECT * FROM prototype_runs").fetchone() == persisted
+        assert persisted != original
+    finally:
+        db.close()

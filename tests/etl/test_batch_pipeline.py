@@ -11,11 +11,14 @@ import pytest
 from supply_chain_analytics.etl.batch_pipeline import BatchETLPipeline
 from supply_chain_analytics.etl.models import ETLRecoveryError, ETLTechnicalError
 from supply_chain_analytics.etl.models import ETLBatchError
-from supply_chain_analytics.etl.repository import ETLInput
+from supply_chain_analytics.etl.contracts import ETLInput
 from supply_chain_analytics.etl import batch_pipeline, spool
 
 
 class _MemoryBatchRepository:
+    from supply_chain_analytics.etl.native_identity import transformation_version_native
+    transformation_identity = staticmethod(transformation_version_native)
+
     def __init__(self, etl_input: ETLInput) -> None:
         self.source = etl_input
         self.persisted = None
@@ -277,14 +280,13 @@ def test_interrupted_dq_or_hash_rebuilds_from_archive(
 def test_s6_o1_identity_changes_and_old_checkpoint_is_rejected_before_rebuild(
     tmp_path, monkeypatch, raw_factory, etl_settings,
 ) -> None:
-    from supply_chain_analytics.etl.batch_checkpoint import transformation_version_v2
     pipeline, repository, _ = _case(tmp_path, monkeypatch, raw_factory, etl_settings)
     run = repository.source.ingestion_run_id
     handoff = pipeline.prepare(run)
     try:
-        # Logic hash captured immediately before S6-O1; run/order hash stays intact.
+        # A different logic hash; run/order hash stays intact.
         old_logic = "48af27af5d98df911b31dbb7e5187cb788448b6f25406a673c3c89b3371cfb86"
-        current = transformation_version_v2(run, handoff.checkpoint.invalid_mask_order)
+        current = pipeline.transformation_identity(run, handoff.checkpoint.invalid_mask_order)
         assert handoff.checkpoint.transformation_version == current
         assert current.split(":")[1] != old_logic
         old_identity = ":".join(("m4-v2", old_logic, current.split(":")[2]))

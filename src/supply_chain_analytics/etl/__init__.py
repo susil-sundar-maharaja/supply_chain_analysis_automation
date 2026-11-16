@@ -12,8 +12,6 @@ from supply_chain_analytics.etl.models import (
     Reconciliation,
     Severity,
 )
-from supply_chain_analytics.etl.pipeline import ETLPipeline
-from supply_chain_analytics.etl.repository import ETLRepository
 
 __all__ = [
     "Action",
@@ -21,7 +19,6 @@ __all__ = [
     "DQEvent",
     "ETLBatchError",
     "ETLPipeline",
-    "ETLRepository",
     "ETLResult",
     "ETLTechnicalError",
     "QuarantineRecord",
@@ -30,3 +27,21 @@ __all__ = [
     "Severity",
 ]
 
+_LAZY_EXPORTS = {
+    'ETLPipeline': 'supply_chain_analytics.etl.pipeline',
+}
+
+
+def __getattr__(name: str):
+    """Resolve public implementations only when explicitly requested."""
+    if name not in _LAZY_EXPORTS:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    from importlib import import_module
+
+    value = getattr(import_module(_LAZY_EXPORTS[name]), name)
+    globals()[name] = value
+    return value
+
+
+def __dir__():
+    return sorted(set(globals()) | set(__all__))

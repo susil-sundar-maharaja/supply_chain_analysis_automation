@@ -5,17 +5,20 @@ from collections.abc import Iterator
 from threading import Event, Thread
 from queue import Queue
 from uuid import UUID
+from typing import TYPE_CHECKING
 
 from supply_chain_analytics.config.settings import Settings
 from supply_chain_analytics.etl.models import BatchStatus
-from supply_chain_analytics.orchestration.worker import (
-    OrchestrationService, PipelineWorker, ManualRecoveryRequired,
+from supply_chain_analytics.orchestration.core import (
+    OrchestrationServiceCore, PipelineWorkerCore, ManualRecoveryRequired,
 )
 from supply_chain_analytics.sqlite_ops.ai import SQLiteAIInsightRepository
 from supply_chain_analytics.sqlite_ops.ai_service import SQLiteAIInsightService
 from supply_chain_analytics.sqlite_ops.kpi import SQLiteKPIService
-from supply_chain_analytics.sqlite_ops.reliability import SQLiteWorker, LeasedStore
 from supply_chain_analytics.sqlite_ops.store import SQLiteOperationalStore, now
+
+if TYPE_CHECKING:
+    from supply_chain_analytics.sqlite_ops.reliability import SQLiteWorker
 
 
 class SQLiteOrchestrationRepository:
@@ -49,7 +52,7 @@ class SQLiteOrchestrationRepository:
                 (new, now() if new == 'COMPLETED' else None, str(run_id), expected)).rowcount == 1
 
 
-class SQLiteOrchestrationService(OrchestrationService):
+class SQLiteOrchestrationService(OrchestrationServiceCore):
     """Reuse M9's guarded optional AI completion without a PostgreSQL engine."""
     def __init__(self, worker: SQLiteWorker, settings: Settings, *, provider=None) -> None:
         self.worker = worker
@@ -80,13 +83,16 @@ class SQLiteOrchestrationService(OrchestrationService):
         return self._finish_loaded_run(run_id, status)
 
 
-class SQLitePipelineWorker(PipelineWorker):
+class SQLitePipelineWorker(PipelineWorkerCore):
     """Reuse bounded M9 queue/sweeps; kernel lease replaces advisory session lock.
 
     Acquire synchronously before intake starts. Release only after the worker
     thread and ingestion have stopped. All intake transactions share this lease.
     """
     def __init__(self, store: SQLiteOperationalStore, settings: Settings, *, queue_size=64, sweep_seconds=30.0, provider=None) -> None:
+        # Protected ETL/checkpoint imports remain in the backend until P0-D2-3.
+        from supply_chain_analytics.sqlite_ops.reliability import SQLiteWorker, LeasedStore
+
         self.owner = SQLiteWorker(store, settings)
         self.settings, self.provider = settings, provider
         self.store = LeasedStore(store.path, store.root, store.scratch_root, 'WAL', 250, self.owner.lease)
@@ -94,7 +100,6 @@ class SQLitePipelineWorker(PipelineWorker):
         self.sweep_seconds = sweep_seconds
         self._stop = Event()
         self._thread = None
-        self._lock_connection = None
         self._entered = False
 
     def start(self) -> None:

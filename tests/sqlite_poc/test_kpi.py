@@ -304,6 +304,10 @@ def test_service_reads_data_loaded_by_s2_b(tmp_path: Path, monkeypatch) -> None:
     archive.mkdir()
     create_prototype_database(database, scratch_path=scratch / "dq.sqlite").close()
     sample = Path(__file__).resolve().parents[2] / "data/sample/manufacturing_supply_chain_100k.csv"
+    if not sample.exists():
+        fallback = Path("/home/susil/Projects/supply_chain_analysis_automation/data/sample/manufacturing_supply_chain_100k.csv")
+        if fallback.exists():
+            sample = fallback
     raw = pd.read_csv(sample, nrows=1, dtype="string", keep_default_na=False, na_filter=False)
     source_file = archive / "one.csv"
     raw.to_csv(source_file, index=False)

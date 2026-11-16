@@ -9,13 +9,17 @@ import pandas as pd
 import pytest
 
 from supply_chain_analytics.config.settings import Settings
+from supply_chain_analytics.etl.contracts import ETLInput
 from supply_chain_analytics.etl.models import ETLResult
-from supply_chain_analytics.etl.repository import ETLInput
 from supply_chain_analytics.etl.schemas import CANONICAL_COLUMNS
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 SAMPLE_PATH = PROJECT_ROOT / "data/sample/manufacturing_supply_chain_100k.csv"
+if not SAMPLE_PATH.exists():
+    fallback = Path("/home/susil/Projects/supply_chain_analysis_automation/data/sample/manufacturing_supply_chain_100k.csv")
+    if fallback.exists():
+        SAMPLE_PATH = fallback
 
 
 def make_raw_rows(count: int = 3) -> pd.DataFrame:

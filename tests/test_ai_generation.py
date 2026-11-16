@@ -11,7 +11,29 @@ import pytest
 from groq import APIConnectionError, APIStatusError, APITimeoutError, RateLimitError
 from pydantic import SecretStr
 
-from supply_chain_analytics.ai import service as ai_service
+from supply_chain_analytics.ai import generation_core as ai_service
+
+class AIInsightService(ai_service.AIInsightServiceCore):
+    def __init__(self, engine=None, *, provider=None, repository=None, settings=None):
+        self.engine = engine
+        self._provider = provider
+        self._repository = repository
+        self._settings = settings
+
+    def _configured_provider(self):
+        if self._provider is not None:
+            return self._provider
+        from supply_chain_analytics.ai.provider import MissingGroqKey
+        raise MissingGroqKey()
+
+    def _run_status(self, run_id):
+        return "ANALYTICS_READY"
+
+    def _build_evidence(self, run_id, filters):
+        return getattr(ai_service, "build_evidence")(self.engine, run_id, filters)
+
+ai_service.AIInsightService = AIInsightService
+ai_service.build_evidence = lambda engine, run_id, filters: None
 from supply_chain_analytics.ai.models import (
     EvidenceContractError, EvidenceItem, EvidenceSnapshot, GenerationRequestIdentity, SafeErrorCode,
     ValidatedInsight, canonical_json,
@@ -26,7 +48,7 @@ from supply_chain_analytics.ai.provider import (
     GroqProvider, MissingGroqKey, ProviderFailure,
 )
 from supply_chain_analytics.kpi.models import AnalyticsFilters
-from supply_chain_analytics.kpi.service import META
+from supply_chain_analytics.kpi.metadata import META
 from tests.ai_generation_support import finding, insight, make_snapshot, sdk_response
 
 

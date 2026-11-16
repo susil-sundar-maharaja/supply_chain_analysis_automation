@@ -24,7 +24,7 @@ from supply_chain_analytics.etl.models import (
     ReasonCode,
 )
 from supply_chain_analytics.etl.pipeline import ETLPipeline
-from supply_chain_analytics.etl.repository import ETLInput, ETLRepository
+from supply_chain_analytics.etl.contracts import ETLInput, BatchETLRepositoryProtocol
 from supply_chain_analytics.etl.schemas import CoercionResult, normalize_and_coerce, validate_typed_dataframe
 from supply_chain_analytics.etl.spool import (
     MAX_V2_RECORD_BYTES, ScratchWorkspace, iter_raw_csv,
@@ -74,12 +74,15 @@ class BatchETLPipeline:
     """Explicit O3-A API; neither M9 nor the legacy pipeline calls it."""
 
     def __init__(
-        self, settings: Settings, repository: ETLRepository, *,
+        self, settings: Settings, repository: BatchETLRepositoryProtocol, *,
         max_record_bytes: int = MAX_V2_RECORD_BYTES,
         internal_chunk_rows: int = MAX_V2_INTERNAL_ROWS,
     ) -> None:
         self.settings = settings
         self.repository = repository
+        # SQLite supplies its native policy. Retained PostgreSQL and test adapters
+        # without this optional hook keep the explicit legacy v2 implementation.
+        self.transformation_identity = getattr(repository, "transformation_identity", transformation_version_v2)
         if not 0 < settings.etl_source_chunk_rows <= 5_000:
             raise ValueError("O3-A source chunk size must be at most 5,000")
         if (
@@ -138,7 +141,7 @@ class BatchETLPipeline:
             order = validate_mask_order(stored["invalid_mask_order"])
         except (TypeError, ValueError) as exc:
             raise ETLRecoveryError("MASK_ORDER_INVALID", "Persisted invalid-mask order is invalid") from exc
-        expected_version = transformation_version_v2(ingestion_run_id, order)
+        expected_version = self.transformation_identity(ingestion_run_id, order)
         stored_parts = str(stored["transformation_version"]).split(":")
         expected_parts = expected_version.split(":")
         if len(stored_parts) != 3 or stored_parts[:2] != expected_parts[:2]:
@@ -232,7 +235,7 @@ class BatchETLPipeline:
             checkpoint = BatchCheckpoint(
                 accepted,
                 scratch_evidence_digest(workspace),
-                transformation_version_v2(run_id, order),
+                self.transformation_identity(run_id, order),
                 settings_digest(self.settings.etl_max_quarantine_ratio),
                 order,
                 event_count,

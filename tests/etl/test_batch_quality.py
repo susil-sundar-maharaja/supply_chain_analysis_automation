@@ -297,7 +297,12 @@ from supply_chain_analytics.etl.spool import ScratchWorkspace
 spool._prepare_root = lambda root: Path(root)
 spool._acl = lambda *args, **kwargs: None
 spool._verify_ntfs = lambda path: None
-source = pd.read_csv('data/sample/manufacturing_supply_chain_100k.csv', nrows=1,
+sample_path = Path('data/sample/manufacturing_supply_chain_100k.csv')
+if not sample_path.exists():
+    fallback = Path('/home/susil/Projects/supply_chain_analysis_automation/data/sample/manufacturing_supply_chain_100k.csv')
+    if fallback.exists():
+        sample_path = fallback
+source = pd.read_csv(sample_path, nrows=1,
                      dtype='string', keep_default_na=False, na_filter=False)
 raw = pd.concat([source] * 3, ignore_index=True).loc[:, CANONICAL_COLUMNS]
 for index in raw.index:

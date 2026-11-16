@@ -6,9 +6,7 @@ from uuid import uuid4
 from importlib import import_module
 
 import pytest
-from sqlalchemy import CheckConstraint, UniqueConstraint
-
-from supply_chain_analytics.ai.evidence import assemble_evidence, compatible_scopes
+from supply_chain_analytics.ai.evidence_core import assemble_evidence, compatible_scopes
 from supply_chain_analytics.ai.models import (
     EvidenceContractError, EvidenceItem, EvidenceSnapshot, GenerationContractError,
     GenerationRequestIdentity, InsightFinding, TokenUsage, ValidatedInsight,
@@ -18,8 +16,7 @@ from supply_chain_analytics.kpi.models import (
     AnalyticsFilters, BreakdownDimension, KPIBreakdown, KPIBundle, KPIResult,
     KPITrendPoint, TrendInterval,
 )
-from supply_chain_analytics.kpi.service import META
-from supply_chain_analytics.database import tables
+from supply_chain_analytics.kpi.metadata import META
 
 
 CAPTURED = datetime(2026, 10, 14, tzinfo=timezone.utc)
@@ -149,20 +146,3 @@ def test_output_validation_and_token_usage():
         )).validate_for(snapshot)
     with pytest.raises(GenerationContractError, match="total"):
         TokenUsage(1, 2, 4)
-
-
-def test_m8_metadata_and_migration_contract():
-    migration = import_module("migrations.versions.a91d6e4c2b8f_create_m8_ai_insight_generations")
-    assert migration.down_revision == "f6a7b8c9d0e1"
-    table = tables.ai_insight_generations
-    assert table.fullname == "ops.ai_insight_generations"
-    assert len(table.columns) == 20
-    assert next(iter(table.c.ingestion_run_id.foreign_keys)).target_fullname == "ops.ingestion_runs.ingestion_run_id"
-    assert any({column.name for column in item.columns} == {"request_key", "generation_no"}
-               for item in table.constraints if isinstance(item, UniqueConstraint))
-    check_names = {item.name for item in table.constraints if isinstance(item, CheckConstraint)}
-    assert {"ck_ai_insight_generations_status_valid", "ck_ai_insight_generations_evidence_bounded",
-            "ck_ai_insight_generations_outcome_consistent"} <= check_names
-    assert {index.name for index in table.indexes} == {
-        "ix_ai_insight_generations_pending_request", "ix_ai_insight_generations_run_created_at"
-    }

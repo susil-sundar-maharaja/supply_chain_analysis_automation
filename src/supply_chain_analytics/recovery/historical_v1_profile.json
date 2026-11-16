@@ -1,0 +1,415 @@
+{
+  "format": "sca-historical-recovery-v1",
+  "logic_files": {
+    "../database/tables.py": {
+      "lf_sha256": "efc49fabed3ac0fa5dacdf014612957510af87222de8eb6847c2ac9bc3f2f168",
+      "raw_sha256": "efc49fabed3ac0fa5dacdf014612957510af87222de8eb6847c2ac9bc3f2f168"
+    },
+    "batch_checkpoint.py": {
+      "lf_sha256": "872de7190e8ad235adbef218e36118c8e3130aca08c0681a98b73ad3c6d26f71",
+      "raw_sha256": "872de7190e8ad235adbef218e36118c8e3130aca08c0681a98b73ad3c6d26f71"
+    },
+    "batch_pipeline.py": {
+      "lf_sha256": "a75a6ee5032308322098e2cd4c30ed3c2e07a7c3ffe3746fb710caaa51083333",
+      "raw_sha256": "a75a6ee5032308322098e2cd4c30ed3c2e07a7c3ffe3746fb710caaa51083333"
+    },
+    "batch_quality.py": {
+      "lf_sha256": "b7237b1bf164827a39f826a0f257d4f6f1eae04296939764439561f522c0d6fc",
+      "raw_sha256": "b7237b1bf164827a39f826a0f257d4f6f1eae04296939764439561f522c0d6fc"
+    },
+    "checkpoint.py": {
+      "lf_sha256": "c1321784929c8a45b0466507d72d0a2a8acc096ff92ea00db5637428db39ca7a",
+      "raw_sha256": "c1321784929c8a45b0466507d72d0a2a8acc096ff92ea00db5637428db39ca7a"
+    },
+    "models.py": {
+      "lf_sha256": "3c9b3e75b283f6b7a1ef980a417e34c07b396bdbdd293eca80fc2970ab42d92d",
+      "raw_sha256": "3c9b3e75b283f6b7a1ef980a417e34c07b396bdbdd293eca80fc2970ab42d92d"
+    },
+    "pipeline.py": {
+      "lf_sha256": "0a71248123c75d398925164779e48dfe1183b1333ce4d76a96e3b5d39adf059b",
+      "raw_sha256": "0a71248123c75d398925164779e48dfe1183b1333ce4d76a96e3b5d39adf059b"
+    },
+    "quality.py": {
+      "lf_sha256": "751b2a32266ccac55dc53e4654c5c2556e07b1aa9e4e48e25af73d49fcee4e05",
+      "raw_sha256": "751b2a32266ccac55dc53e4654c5c2556e07b1aa9e4e48e25af73d49fcee4e05"
+    },
+    "repository.py": {
+      "lf_sha256": "6ad7cee2764ef20fa3f0aea43c204bdd99c572c2fec22088e61e36e1679ea968",
+      "raw_sha256": "6ad7cee2764ef20fa3f0aea43c204bdd99c572c2fec22088e61e36e1679ea968"
+    },
+    "schemas.py": {
+      "lf_sha256": "96bf6076a1c84e95c3e7715d3561e7234d75c8b33b21f15bb3a4e1390dc45a3d",
+      "raw_sha256": "96bf6076a1c84e95c3e7715d3561e7234d75c8b33b21f15bb3a4e1390dc45a3d"
+    },
+    "spool.py": {
+      "lf_sha256": "3bb21b7bf3d2f237cc6c0c9b7a977bb9bd4c411e04afe594cd14bbdd249af9d5",
+      "raw_sha256": "3bb21b7bf3d2f237cc6c0c9b7a977bb9bd4c411e04afe594cd14bbdd249af9d5"
+    }
+  },
+  "logic_sha256": "e8463249e85cfa5a53722d3d18418e5976e9216a69d754fb069da6c13366d5d3",
+  "origin": {
+    "p0_b_archive_sha256": "089f36b73f4ec5fa9d780a73d5e431d5d8a5ea247ace9ff5757153852644dd25",
+    "p0_c_backup_sha256": "3dc1f9dc1353e83b6a7bba980dede8d68b085b0786a4f70c1339124426599b96"
+  },
+  "runtime": {
+    "packages": [
+      [
+        "Jinja2",
+        "3.1.6"
+      ],
+      [
+        "Mako",
+        "1.4.3"
+      ],
+      [
+        "MarkupSafe",
+        "3.0.4"
+      ],
+      [
+        "Pygments",
+        "2.21.0"
+      ],
+      [
+        "SQLAlchemy",
+        "2.1.6"
+      ],
+      [
+        "alembic",
+        "1.20.1"
+      ],
+      [
+        "altair",
+        "6.3.0"
+      ],
+      [
+        "annotated-types",
+        "0.8.0"
+      ],
+      [
+        "anyio",
+        "4.15.1"
+      ],
+      [
+        "attrs",
+        "26.1.0"
+      ],
+      [
+        "certifi",
+        "2026.10.23"
+      ],
+      [
+        "charset-normalizer",
+        "3.5.2"
+      ],
+      [
+        "click",
+        "8.5.0"
+      ],
+      [
+        "coverage",
+        "7.17.0"
+      ],
+      [
+        "distro",
+        "1.9.0"
+      ],
+      [
+        "groq",
+        "1.7.0"
+      ],
+      [
+        "h11",
+        "0.16.0"
+      ],
+      [
+        "httpcore",
+        "1.0.9"
+      ],
+      [
+        "httptools",
+        "0.9.0"
+      ],
+      [
+        "httpx",
+        "0.28.1"
+      ],
+      [
+        "idna",
+        "3.20"
+      ],
+      [
+        "iniconfig",
+        "2.3.1"
+      ],
+      [
+        "itsdangerous",
+        "2.2.0"
+      ],
+      [
+        "jsonschema",
+        "4.26.0"
+      ],
+      [
+        "jsonschema-specifications",
+        "2025.9.1"
+      ],
+      [
+        "mypy_extensions",
+        "1.1.0"
+      ],
+      [
+        "narwhals",
+        "2.27.1"
+      ],
+      [
+        "numpy",
+        "2.5.4"
+      ],
+      [
+        "packaging",
+        "26.3"
+      ],
+      [
+        "pandas",
+        "3.1.0"
+      ],
+      [
+        "pandera",
+        "0.33.1"
+      ],
+      [
+        "pillow",
+        "12.3.0"
+      ],
+      [
+        "pip",
+        "24.0"
+      ],
+      [
+        "plotly",
+        "7.1.0"
+      ],
+      [
+        "pluggy",
+        "1.7.0"
+      ],
+      [
+        "protobuf",
+        "7.36.2"
+      ],
+      [
+        "psycopg",
+        "3.3.6"
+      ],
+      [
+        "psycopg-binary",
+        "3.3.6"
+      ],
+      [
+        "pyarrow",
+        "25.0.1"
+      ],
+      [
+        "pydantic",
+        "2.14.1"
+      ],
+      [
+        "pydantic-settings",
+        "2.16.1"
+      ],
+      [
+        "pydantic_core",
+        "2.50.1"
+      ],
+      [
+        "pydeck",
+        "0.9.3"
+      ],
+      [
+        "pytest",
+        "9.1.1"
+      ],
+      [
+        "pytest-cov",
+        "7.1.0"
+      ],
+      [
+        "python-dateutil",
+        "3.0.0"
+      ],
+      [
+        "python-dotenv",
+        "1.2.4"
+      ],
+      [
+        "python-multipart",
+        "0.0.32"
+      ],
+      [
+        "referencing",
+        "0.37.0"
+      ],
+      [
+        "requests",
+        "2.34.2"
+      ],
+      [
+        "rpds-py",
+        "2026.9.1"
+      ],
+      [
+        "six",
+        "1.17.0"
+      ],
+      [
+        "sniffio",
+        "1.3.1"
+      ],
+      [
+        "starlette",
+        "1.10.0"
+      ],
+      [
+        "streamlit",
+        "1.65.0"
+      ],
+      [
+        "supply-chain-analytics",
+        "0.1.0"
+      ],
+      [
+        "supply-chain-analytics",
+        "0.1.0"
+      ],
+      [
+        "tenacity",
+        "9.2.1"
+      ],
+      [
+        "toml",
+        "0.10.2"
+      ],
+      [
+        "typeguard",
+        "4.6.0"
+      ],
+      [
+        "typing-inspect",
+        "0.9.0"
+      ],
+      [
+        "typing-inspection",
+        "0.4.4"
+      ],
+      [
+        "typing_extensions",
+        "4.16.0"
+      ],
+      [
+        "tzdata",
+        "2026.5"
+      ],
+      [
+        "urllib3",
+        "2.8.0"
+      ],
+      [
+        "uvicorn",
+        "0.54.0"
+      ],
+      [
+        "watchdog",
+        "6.0.0"
+      ],
+      [
+        "websockets",
+        "17.3"
+      ]
+    ],
+    "python": "3.12.3 (main, Aug 31 2026, 10:18:26) [GCC 13.3.0]",
+    "sqlite": "3.45.1"
+  },
+  "source_files": {
+    "pyproject.toml": "534c73cbc9c639bfdbe9eb4469a0f376b7ca2a29b38e3c387ce0bf801617c28a",
+    "requirements.txt": "6b9db831c039efbdd069d3883e06bc6539217e1c541adccc8a6cc3c6b0693789",
+    "src/supply_chain_analytics/__init__.py": "031e5d326d3beeec197c2cd1f11875062fe4b5dbd336914b8307b2c7cc6a680e",
+    "src/supply_chain_analytics/ai/__init__.py": "5deb190d4a2fe6ec1e45e02886f004b4994233d5d1397a592595fd7686b3f6ba",
+    "src/supply_chain_analytics/ai/evidence.py": "eaa07e690b2aed20f999ec2553808afe3cd32817a1ca657425824c1a3c470653",
+    "src/supply_chain_analytics/ai/models.py": "4c3fa2e0dd04d8991257ba841e632499b0b9461ae762a67ba4895d4ab010668e",
+    "src/supply_chain_analytics/ai/prompts.py": "08155bba971f619c0a823ed57513db641cbc958b7a0a18cbc671f58630c18410",
+    "src/supply_chain_analytics/ai/provider.py": "b97d777f497fea3a58c0c54f9db281af17d3bf92a5082cadaa4798310f763427",
+    "src/supply_chain_analytics/ai/repository.py": "3e42ecde280a8a5c8343c28af05edd8b6105be353c26b53fa1e322183ae7ddca",
+    "src/supply_chain_analytics/ai/service.py": "108871a512cbba5d9bf4aed5586d634350abde34b5a9642a94e4c18dc3f0cf52",
+    "src/supply_chain_analytics/config/__init__.py": "507a930656c5074729ee956ef5c8f2f1b06a2ba8b392f1df5ba92f2e10eca641",
+    "src/supply_chain_analytics/config/settings.py": "78beb49fbadf243915590c9548e1eb454f78c66bfe4151a9918ff2ddb4ebbc4c",
+    "src/supply_chain_analytics/dashboard/__init__.py": "602e46ec5b7cdc8737eb70d040d1a888d2645f1c5509fddb698c7a699fe0643a",
+    "src/supply_chain_analytics/dashboard/ai_adapter.py": "822a468600ee2f3d95cabfd0e90be52b4bb09d944ad65e5373ee67fd65eabc9a",
+    "src/supply_chain_analytics/dashboard/app.py": "954f889a3021403f762688732003a3701ad3720b4ce54e94205d28c62a5b673e",
+    "src/supply_chain_analytics/dashboard/components.py": "0d4ae44574058cfdfb9e0f9cfd7cd467cc3cebc37e45ca1aa046c556ab8393a1",
+    "src/supply_chain_analytics/dashboard/desktop.py": "7e633e3210e7b713b02c1173aae12d2f502370fe56f45e5490b50c2844d6f413",
+    "src/supply_chain_analytics/dashboard/pages/__init__.py": "00abcd78e33cccb421019141f3449d0843a88317794e7aa7fe05a42ecaa2bffe",
+    "src/supply_chain_analytics/dashboard/pages/ai_insights.py": "2f20a2d33e4dc93ec22eace3c0334391bd4b717c81f679c4dc8a06a4d66e43ce",
+    "src/supply_chain_analytics/dashboard/pages/customer_product.py": "f55984d5d780131daad623638d69b12413f1a3deb78cfcca024ea19708fb745f",
+    "src/supply_chain_analytics/dashboard/pages/data_quality.py": "ac5493f425204abe0c983cb969412723cc26d0407400b1289201bac2936fc1e0",
+    "src/supply_chain_analytics/dashboard/pages/delivery_freight.py": "d59a60b8bf91e9b49fad6357970206e13ef2ec62d308d580e991572afbbf422d",
+    "src/supply_chain_analytics/dashboard/pages/executive.py": "95e2280c570c6b65afac24c0ac80b20593ffa6630214b1d94c1e6e8a1d8a70d8",
+    "src/supply_chain_analytics/dashboard/pages/inventory.py": "2c18251561990cc132dcaefe24a70ef961e0ced22015449145b9473464c0072c",
+    "src/supply_chain_analytics/dashboard/pages/manufacturing.py": "1e1030ac09e11fea59835ff9c95a8e90afb5630f3c0f9e66d8cc132c9bc3049b",
+    "src/supply_chain_analytics/dashboard/pages/run_history.py": "247fb74a5bc4b00e4a35a5c1d6e8acaf1845f39bb83e8d8af2b6aecfaaa438df",
+    "src/supply_chain_analytics/dashboard/queries.py": "1ec18ba7242acc1444faa4df00c326122886098d11a0ff53845ff04e096740c9",
+    "src/supply_chain_analytics/dashboard/sqlite_backend.py": "bc6799edb6d03caed7c6a618697bba27ccc8d1d8a3013d4c34ece53dbb124e27",
+    "src/supply_chain_analytics/dashboard/state.py": "51c26a64a3e397e4aa3590051ec5de92e7b3ffe0327f6ea51801157efacfbbe2",
+    "src/supply_chain_analytics/database/__init__.py": "a8ebf00d19ee9860887f1392459c15852846ac310d98956ab4a504652f38a3b3",
+    "src/supply_chain_analytics/database/connection.py": "2bdcc578f9d363b01bbd8eb7f4afa8c874accb33e19b4fae82bf280934c4a19c",
+    "src/supply_chain_analytics/database/metadata.py": "907846d3a9b80aa5b45d017273bb2790b3928504ff1ec501be248b85c7d75bf1",
+    "src/supply_chain_analytics/database/smoke_test.py": "c45aae9e00f675400a4ace2b01e19349d927ce7df6e9517f3857fdc03e279deb",
+    "src/supply_chain_analytics/database/sqlite_schema.py": "c151fb3f80ee61cc04ebf76c5e956601ba589f9b8f88ee9f430496acf17355f8",
+    "src/supply_chain_analytics/database/sqlite_storage.py": "bf1700f427bcc11329b0bc4a4283978249ef2e3addcd7dcb3e9c66eb9aa5cd05",
+    "src/supply_chain_analytics/database/tables.py": "efc49fabed3ac0fa5dacdf014612957510af87222de8eb6847c2ac9bc3f2f168",
+    "src/supply_chain_analytics/etl/__init__.py": "116a8069656d9b86e1b1b110f09ad91db83447e1e8091fad626d12868267235b",
+    "src/supply_chain_analytics/etl/batch_checkpoint.py": "872de7190e8ad235adbef218e36118c8e3130aca08c0681a98b73ad3c6d26f71",
+    "src/supply_chain_analytics/etl/batch_pipeline.py": "a75a6ee5032308322098e2cd4c30ed3c2e07a7c3ffe3746fb710caaa51083333",
+    "src/supply_chain_analytics/etl/batch_quality.py": "b7237b1bf164827a39f826a0f257d4f6f1eae04296939764439561f522c0d6fc",
+    "src/supply_chain_analytics/etl/checkpoint.py": "c1321784929c8a45b0466507d72d0a2a8acc096ff92ea00db5637428db39ca7a",
+    "src/supply_chain_analytics/etl/models.py": "3c9b3e75b283f6b7a1ef980a417e34c07b396bdbdd293eca80fc2970ab42d92d",
+    "src/supply_chain_analytics/etl/pipeline.py": "0a71248123c75d398925164779e48dfe1183b1333ce4d76a96e3b5d39adf059b",
+    "src/supply_chain_analytics/etl/quality.py": "751b2a32266ccac55dc53e4654c5c2556e07b1aa9e4e48e25af73d49fcee4e05",
+    "src/supply_chain_analytics/etl/repository.py": "6ad7cee2764ef20fa3f0aea43c204bdd99c572c2fec22088e61e36e1679ea968",
+    "src/supply_chain_analytics/etl/schemas.py": "96bf6076a1c84e95c3e7715d3561e7234d75c8b33b21f15bb3a4e1390dc45a3d",
+    "src/supply_chain_analytics/etl/spool.py": "3bb21b7bf3d2f237cc6c0c9b7a977bb9bd4c411e04afe594cd14bbdd249af9d5",
+    "src/supply_chain_analytics/ingestion/__init__.py": "b9fdeea04e18a7dc4cbeb073f68fa576f33cdaaab6394d692148763facbe0471",
+    "src/supply_chain_analytics/ingestion/errors.py": "b2517f2e1195f6b0d50a35551f0a493dcab73b385a834ed78d4ce2e4e47ce7de",
+    "src/supply_chain_analytics/ingestion/folder_watcher.py": "3da09f0eaf6712b6c249b330b6c3a505905b0575b50b70dfcbdf70ebae13aa8e",
+    "src/supply_chain_analytics/ingestion/repository.py": "c5e992c8e0c12bfdf047bf033825e4f1b975fbe98b99ffbce9aec7b7ef34986c",
+    "src/supply_chain_analytics/ingestion/service.py": "6971dedd346676d1a82e5b56f3888cf90e6957276e20e77e352a334a0d0fbab6",
+    "src/supply_chain_analytics/kpi/__init__.py": "ec2cc21dc026e0e8c81f4f5da535220a898e6fdfd2a5fb94e93a33486b5ab525",
+    "src/supply_chain_analytics/kpi/models.py": "72bad6e00241fd7f229e4755e4ff0b34b5cd00114d87e66e1dfa5905927d979b",
+    "src/supply_chain_analytics/kpi/queries.py": "d2954a1f460c4aa7262e5ad321cd2c8c9007a23a7451620518b40c5ebcd1dc2c",
+    "src/supply_chain_analytics/kpi/service.py": "fab90cf87823fb20a0c6bb12f42ced9a04580df2a40351fa89b538c8d6f8043f",
+    "src/supply_chain_analytics/loading/__init__.py": "430a7e99a1ed7cd9f870b53cd15eb21d96ff313e1ca2e03315e5488c170499ed",
+    "src/supply_chain_analytics/loading/loader.py": "f3a3f088a0bc45afb57c415f612b8a5b68f7e8458b816623ba7afb12af514c15",
+    "src/supply_chain_analytics/loading/mapper.py": "1956d39898a47ff2d687874411206b8a9b7347055b057391e0c108d87f3243c6",
+    "src/supply_chain_analytics/loading/models.py": "ad1c399c3708ec1f60aae95a31828f4d8aec3896b7cff085bbc211f12e6bde8f",
+    "src/supply_chain_analytics/loading/repository.py": "e50130afebcdfa568dc655d0ddf68a1a3f2b69c6fc7212b4dd55ba674ffce741",
+    "src/supply_chain_analytics/orchestration/__init__.py": "6b83f91e401ac83809b88e76ecfde5555e71300848eb6cd4d8fc550acad3ff27",
+    "src/supply_chain_analytics/orchestration/worker.py": "2c53e1c17099df9710ba730ca1d116278823dc21714770adb3633e401edf138d",
+    "src/supply_chain_analytics/sqlite_ops/__init__.py": "32f635977d5194dd49ec131fcb6835a109d9af9715f14931855a144c7c78e091",
+    "src/supply_chain_analytics/sqlite_ops/ai.py": "1706a1c83e067f89428d2f64404c907dfd82e5bcdf8d1d1c9280e6fd45f53699",
+    "src/supply_chain_analytics/sqlite_ops/ai_service.py": "568f8db34872f12e955a035a0f1476d0cc5829656bb9dc5d3ce66c41fecd4bb4",
+    "src/supply_chain_analytics/sqlite_ops/backup.py": "068f419dd2e3b0068145bbac6a0cccc652afaffcb03bcca50ddf9f15347d61c8",
+    "src/supply_chain_analytics/sqlite_ops/configuration.py": "d703bc17e34ef7208d7daead82a9977925f36a394d582ce62bce9af45b281c55",
+    "src/supply_chain_analytics/sqlite_ops/etl.py": "993ac416511dcaea7b5d5b3c21ca95cd950ac70a681d63357629076e88708fe3",
+    "src/supply_chain_analytics/sqlite_ops/ingestion.py": "b3e0102e08e7d6a69da901b898c9251a5a3a439da4be7208a41a659dee3bac22",
+    "src/supply_chain_analytics/sqlite_ops/intake.py": "deb7eb819588e456f9e8c6dcab44709fbf54a1699895ebe3075ea1a9f6da351f",
+    "src/supply_chain_analytics/sqlite_ops/kpi.py": "b0b9e06cc8820188189d2da1a8608f6e7d3755fe8818ee74bba0502c15772d1c",
+    "src/supply_chain_analytics/sqlite_ops/orchestration.py": "3773d09d3a02db389543ba784bebbdfc235913ae2e29f10a08c8f5a94d4b8f71",
+    "src/supply_chain_analytics/sqlite_ops/processing.py": "a2af5dda15b69a9bd952179964c84811891260fe59a66225638291afad2e5816",
+    "src/supply_chain_analytics/sqlite_ops/reliability.py": "e375366f7188273c1f8535f0ebdd1e8e831059295a58ec622997a073967ae8e3",
+    "src/supply_chain_analytics/sqlite_ops/store.py": "61e4f070b0be6c29a544bede58e35703d94811730a091c61cf54a60ab62c9370",
+    "src/supply_chain_analytics/sqlite_poc_kpi.py": "f4bc50ff76b44b4d4e8f3f8ee50b2dee955fe8b55c044a6ef46365aac7011acd",
+    "src/supply_chain_analytics/sqlite_poc_loader.py": "d5e1ca2f25d29b16904669456ed9444def515d3f058eda5433f67be6223aff92",
+    "src/supply_chain_analytics/sqlite_poc_schema.py": "cac42bba105f83977210f6171644bb01db292597e207f7efa5da93be5434f7f0",
+    "src/supply_chain_analytics/utils/__init__.py": "8d280833da7a79409cbf0b2cfc1049ac0e015f912427f93f89a2e3f1fc7ceef6",
+    "src/supply_chain_analytics/utils/logging_config.py": "2a1c4860d45b545adf90ea686d835882b3f5dc867221ac13d002b7e89a36acdc"
+  }
+}

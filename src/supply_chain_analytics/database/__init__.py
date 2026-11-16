@@ -1,16 +1,7 @@
-"""Database connectivity foundation."""
+"""Database storage foundation."""
 
-from supply_chain_analytics.database.connection import (
-    DatabaseConnectionError,
-    DatabaseConfigurationError,
-    create_database_engine,
-    database_connection,
-)
+from supply_chain_analytics.database.sqlite_storage import SQLiteStorageError
 
 __all__ = [
-    "DatabaseConnectionError",
-    "DatabaseConfigurationError",
-    "create_database_engine",
-    "database_connection",
+    "SQLiteStorageError",
 ]
-

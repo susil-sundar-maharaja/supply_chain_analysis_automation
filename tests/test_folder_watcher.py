@@ -8,7 +8,10 @@ from uuid import uuid4
 
 from watchdog.events import FileCreatedEvent, FileModifiedEvent, FileMovedEvent
 from watchdog.observers.polling import PollingObserver
-from watchdog.observers.read_directory_changes import WindowsApiObserver
+import sys
+import pytest
+if sys.platform == "win32":
+    from watchdog.observers.read_directory_changes import WindowsApiObserver
 
 from supply_chain_analytics.config.settings import Settings
 from supply_chain_analytics.ingestion.folder_watcher import (
@@ -149,6 +152,7 @@ def test_only_new_received_run_is_handed_to_pipeline(tmp_path: Path) -> None:
     assert pipeline.started and pipeline.stopped
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows native observer")
 def test_native_windows_observer_is_default(tmp_path: Path) -> None:
     observer = create_observer(settings_for(tmp_path))
     try:

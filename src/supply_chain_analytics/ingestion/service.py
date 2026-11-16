@@ -25,7 +25,7 @@ from supply_chain_analytics.ingestion.errors import (
     RejectedFileError,
     RetryableIngestionError,
 )
-from supply_chain_analytics.ingestion.repository import FileRecord, RunRecord
+from supply_chain_analytics.ingestion.contracts import FileRecord, RunRecord
 
 
 LOGGER = logging.getLogger(__name__)

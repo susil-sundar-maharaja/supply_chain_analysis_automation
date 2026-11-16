@@ -46,6 +46,8 @@ class AnalyticsFilters:
     customer_ids: tuple[str, ...] = ()
     product_categories: tuple[str, ...] = ()
     carrier_ids: tuple[str, ...] = ()
+    origin: str | None = None
+    destination: str | None = None
 
     def __post_init__(self) -> None:
         if (self.start_date is None) != (self.end_date is None):

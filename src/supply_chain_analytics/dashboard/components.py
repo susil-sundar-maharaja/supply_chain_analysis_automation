@@ -324,10 +324,7 @@ def render_records(records, *, columns: dict[str, str], height: int = 360) -> No
 
 def present_query_error(exc: Exception) -> str:
     """Map known query failures to safe user-facing text without exception data."""
-    from supply_chain_analytics.database.connection import (
-        DatabaseConfigurationError,
-        DatabaseConnectionError,
-    )
+    import sys
     from supply_chain_analytics.config.settings import MissingDatabaseUrlError
     from supply_chain_analytics.kpi import KPIContractError
 
@@ -337,7 +334,12 @@ def present_query_error(exc: Exception) -> str:
     from supply_chain_analytics.sqlite_ops.configuration import startup_error_message
     if isinstance(exc, (SQLiteStorageError, sqlite3.DatabaseError, ETLTechnicalError)):
         return startup_error_message(exc)
-    if isinstance(exc, (DatabaseConnectionError, DatabaseConfigurationError, MissingDatabaseUrlError)):
+    # An actual legacy connection error already has its defining module loaded.
+    # Inspect it without pulling PostgreSQL dependencies into SQLite error UI.
+    legacy = sys.modules.get("supply_chain_analytics.database.connection")
+    legacy_errors = ((legacy.DatabaseConnectionError, legacy.DatabaseConfigurationError)
+                     if legacy is not None else ())
+    if isinstance(exc, (*legacy_errors, MissingDatabaseUrlError)):
         return "PostgreSQL is unavailable or not configured. Check the local database settings and try again."
     if isinstance(exc, KPIContractError):
         return "This filter or KPI breakdown is not supported. Choose a supported selection."

@@ -4,7 +4,7 @@ from __future__ import annotations
 from pathlib import PurePosixPath, PureWindowsPath
 from uuid import UUID
 
-from supply_chain_analytics.ingestion.repository import FileRecord, RunRecord
+from supply_chain_analytics.ingestion.contracts import FileRecord, RunRecord
 from supply_chain_analytics.sqlite_ops.store import SQLiteOperationalStore, OperationalConflict, insert, update_run, now
 
 

@@ -11,6 +11,8 @@ from dataclasses import dataclass
 import hashlib
 import json
 import os
+import re
+import shutil
 from pathlib import Path
 import sqlite3
 import time
@@ -21,6 +23,8 @@ from supply_chain_analytics.database import sqlite_storage as storage
 from supply_chain_analytics.database.sqlite_schema import APPLICATION_ID, REVISION
 from supply_chain_analytics.etl import spool
 from supply_chain_analytics.etl.pipeline import ETLPipeline
+from supply_chain_analytics.etl.native_identity import validate_native_identity
+from supply_chain_analytics.recovery import historical_v1
 from supply_chain_analytics.sqlite_ops.store import SQLiteOperationalStore
 from supply_chain_analytics.sqlite_ops.etl import SQLiteETLRepository
 from supply_chain_analytics.sqlite_ops.processing import (
@@ -48,8 +52,32 @@ def _sha(path):
 def _exclusive_file(path):
     spool._safe_component(path)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os,'O_NOFOLLOW',0), 0o600)
+    binding = (os.fstat(fd).st_dev, os.fstat(fd).st_ino)
     os.close(fd)
-    spool._acl(path)
+    try:
+        spool._acl(path)
+    except BaseException:
+        _remove_target(path, binding)
+        raise
+    return binding
+
+
+def _binding(path):
+    info = path.stat(follow_symlinks=False)
+    return info.st_dev, info.st_ino
+
+
+def _remove_target(path, binding):
+    # Never remove a replacement or follow a link. Roots are private and leased.
+    spool._safe_component(path)
+    require(_binding(path) == binding, 'Incomplete target ownership changed')
+    for suffix in ('-journal', '-wal', '-shm'):
+        sidecar = path.with_name(path.name+suffix)
+        if sidecar.exists():
+            spool._safe_component(sidecar)
+            spool._acl(sidecar)
+            sidecar.unlink()
+    path.unlink()
 
 
 def _fsync(path):
@@ -114,7 +142,33 @@ class _ReadOnlySnapshot(SQLiteOperationalStore):
             db.close()
 
 
-def audit_recovery(store: SQLiteOperationalStore, settings: Settings) -> tuple[int, int]:
+@dataclass(frozen=True)
+class HistoricalAudit:
+    """Explicit protected historical source/runtime; no environment discovery."""
+    source_root: Path
+    python_executable: Path
+
+
+def _historical_batch(snapshot, settings, historical, selected, archives):
+    require(historical is not None, 'Historical verifier configuration required')
+    expected = sorted(selected)
+    spool._prepare_root(snapshot.scratch_root)
+    response = historical_v1.audit_selected_runs(
+        historical.source_root, snapshot.path, settings.archive_folder,
+        snapshot.scratch_root/('historical-audit-'+str(uuid4())),
+        selected_run_ids=expected, quarantine_ratio=settings.etl_max_quarantine_ratio,
+        python_executable=historical.python_executable)
+    require(type(response) is dict and response.get('verified_run_ids') == expected and
+            response.get('selected_run_audit') is True and
+            response.get('full_recovery_audit') is False and
+            response.get('profile') == historical_v1.profile()['format'] and
+            response.get('archives_verified') == archives,
+            'Historical audit inventory differs')
+    return len(expected)
+
+
+def audit_recovery(store: SQLiteOperationalStore, settings: Settings, *,
+                   historical: HistoricalAudit | None = None) -> tuple[int, int]:
     """Read-only audit of every archive, checkpoint and completed business load.
 
     SQLite cursors stream inventory. Only one bounded M4 workspace exists at a
@@ -124,8 +178,17 @@ def audit_recovery(store: SQLiteOperationalStore, settings: Settings) -> tuple[i
     repository=SQLiteETLRepository(snapshot)
     checker=ETLPipeline(settings,repository)
     archives=checkpoints=0
+    # All validators (including the subprocess) must see this exact standalone
+    # file. Separate read transactions require protected, quiescent inputs.
+    before = _sha(snapshot.path)
     with snapshot.transaction() as db:
+        require(db.execute('PRAGMA journal_mode').fetchone()[0] == 'delete',
+                'Recovery audit requires a standalone snapshot')
         require(db.execute('PRAGMA integrity_check').fetchone()[0]=='ok','Database integrity failed')
+        require(db.execute('PRAGMA foreign_key_check').fetchone() is None, 'Foreign keys failed')
+        inventory_count = db.execute('SELECT count(*) FROM etl_checkpoints').fetchone()[0]
+        previous = ''
+        selected = []
         for row in db.execute('SELECT archived_path,checksum_sha256,file_size_bytes FROM ingestion_files ORDER BY file_id'):
             path=checker._resolve_archive_path(row['archived_path'])
             spool._acl(settings.archive_folder)
@@ -136,8 +199,23 @@ def audit_recovery(store: SQLiteOperationalStore, settings: Settings) -> tuple[i
             archives+=1
         for row in db.execute('SELECT ingestion_run_id FROM etl_checkpoints ORDER BY ingestion_run_id'):
             run_id=UUID(row[0])
+            require(str(run_id) == row[0] and row[0] > previous,
+                    'Malformed or duplicate checkpoint run ID')
+            previous = row[0]
             header=repository.load_batch_checkpoint(run_id)
-            require(header[1]['transformation_version'].startswith('m4-v2:'), 'Backup contains incompatible v1 checkpoint')
+            require(header[1] is not None, 'Checkpoint missing')
+            identity = header[1]['transformation_version']
+            require(isinstance(identity, str) and
+                    re.fullmatch(r'm4-v2:[0-9a-f]{64}:[0-9a-f]{64}', identity) is not None,
+                    'Backup contains incompatible or malformed checkpoint')
+            # A stored digest selects a verifier; only that verifier can prove it.
+            if identity.split(':')[1] == historical_v1.LOGIC_SHA256:
+                selected.append(row[0])
+                if len(selected) == historical_v1.MAX_SELECTED_RUNS:
+                    checkpoints += _historical_batch(snapshot, settings, historical, selected, archives)
+                    selected.clear()
+                continue
+            validate_native_identity(identity, run_id, header[1]['invalid_mask_order'])
             pipeline=_TrackedPipeline(settings,repository)
             try:
                 if header[2]['status'] in LOADED_STATES:
@@ -153,16 +231,21 @@ def audit_recovery(store: SQLiteOperationalStore, settings: Settings) -> tuple[i
             finally:
                 if pipeline.owned_handoff is not None and not pipeline.owned_handoff.workspace._closed:
                     pipeline.owned_handoff.workspace.discard_owned()
+        if selected:
+            checkpoints += _historical_batch(snapshot, settings, historical, selected, archives)
+        require(checkpoints == inventory_count, 'Checkpoint audit inventory differs')
         require(db.execute("SELECT 1 FROM ingestion_runs r LEFT JOIN etl_checkpoints c ON c.ingestion_run_id=r.ingestion_run_id WHERE r.status IN ('TRANSFORMING','ANALYTICS_READY','AI_PENDING','COMPLETED') AND c.ingestion_run_id IS NULL LIMIT 1").fetchone() is None,
                 'Backup run is missing its durable M4 checkpoint')
         # Partial evidence without a durable checkpoint is never a valid backup.
         for table in ('data_quality_events','quarantined_records'):
             require(db.execute(f'SELECT 1 FROM {table} e LEFT JOIN etl_checkpoints c ON c.ingestion_run_id=e.ingestion_run_id WHERE c.ingestion_run_id IS NULL LIMIT 1').fetchone() is None,
                     'Backup contains partial M4 evidence')
+    require(_sha(snapshot.path) == before, 'Snapshot changed during recovery audit')
     return archives,checkpoints
 
 
-def create_backup(worker: SQLiteWorker, backup_root: Path, *, timeout: float = 30) -> BackupArtifact:
+def create_backup(worker: SQLiteWorker, backup_root: Path, *, timeout: float = 30,
+                  historical: HistoricalAudit | None = None) -> BackupArtifact:
     worker.lease.assert_owned()
     backup_root=Path(backup_root)
     for boundary in (worker.store.root,worker.store.scratch_root,worker.settings.archive_folder):
@@ -171,35 +254,42 @@ def create_backup(worker: SQLiteWorker, backup_root: Path, *, timeout: float = 3
     root=spool._prepare_root(backup_root)
     directory=root/str(uuid4())
     directory.mkdir(mode=0o700)
-    spool._acl(directory,secure=True)
-    database_root=directory/'database'
-    database_root.mkdir(mode=0o700)
-    spool._acl(database_root,secure=True)
-    target=database_root/'snapshot.sqlite'
-    _exclusive_file(target)
-    source=storage.open_database(worker.store.path,root=worker.store.root,scratch_root=worker.store.scratch_root,
-        read_only=True,journal_mode='WAL',busy_timeout_ms=250)
+    binding = _binding(directory)
     try:
-        _copy_snapshot(source,target,timeout=timeout)
-    finally:
-        source.close()
-    backup_store=SQLiteOperationalStore(target,database_root,worker.store.scratch_root)
-    _standalone(backup_store)
-    archives,checkpoints=audit_recovery(backup_store,worker.settings)
-    worker.lease.assert_owned()
-    checksum=_sha(target)
-    manifest=dict(format=1,application_id=APPLICATION_ID,revision=REVISION,
-        database_sha256=checksum,size_bytes=target.stat().st_size,
-        archives_verified=archives,checkpoints_verified=checkpoints)
-    pending=directory/'manifest.pending'
-    fd=os.open(pending,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
-    with os.fdopen(fd,'w') as stream:
-        json.dump(manifest,stream,sort_keys=True)
-        stream.flush()
-        os.fsync(stream.fileno())
-    os.replace(pending,directory/'manifest.json')
-    _fsync(directory/'manifest.json')
-    return BackupArtifact(directory,checksum,archives,checkpoints)
+        spool._acl(directory,secure=True)
+        database_root=directory/'database'
+        database_root.mkdir(mode=0o700)
+        spool._acl(database_root,secure=True)
+        target=database_root/'snapshot.sqlite'
+        _exclusive_file(target)
+        source=storage.open_database(worker.store.path,root=worker.store.root,scratch_root=worker.store.scratch_root,
+            read_only=True,journal_mode='WAL',busy_timeout_ms=250)
+        try:
+            _copy_snapshot(source,target,timeout=timeout)
+        finally:
+            source.close()
+        backup_store=SQLiteOperationalStore(target,database_root,worker.store.scratch_root)
+        _standalone(backup_store)
+        archives,checkpoints=audit_recovery(backup_store,worker.settings,historical=historical)
+        worker.lease.assert_owned()
+        checksum=_sha(target)
+        manifest=dict(format=1,application_id=APPLICATION_ID,revision=REVISION,
+            database_sha256=checksum,size_bytes=target.stat().st_size,
+            archives_verified=archives,checkpoints_verified=checkpoints)
+        pending=directory/'manifest.pending'
+        fd=os.open(pending,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+        with os.fdopen(fd,'w') as stream:
+            json.dump(manifest,stream,sort_keys=True)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(pending,directory/'manifest.json')
+        _fsync(directory/'manifest.json')
+        return BackupArtifact(directory,checksum,archives,checkpoints)
+    except BaseException:
+        spool._safe_component(directory)
+        require(_binding(directory) == binding, 'Incomplete backup ownership changed')
+        shutil.rmtree(directory)
+        raise
 
 
 def _verified_artifact(directory, scratch_root):
@@ -227,7 +317,8 @@ def _verified_artifact(directory, scratch_root):
     return snapshot,manifest
 
 
-def restore_backup(directory: Path, target: SQLiteOperationalStore, settings: Settings, *, timeout: float = 30) -> SQLiteOperationalStore:
+def restore_backup(directory: Path, target: SQLiteOperationalStore, settings: Settings, *, timeout: float = 30,
+                   historical: HistoricalAudit | None = None) -> SQLiteOperationalStore:
     """Verify first, then exclusively restore into a new private target database."""
     require(not target.path.exists(),'Restore never replaces an existing database')
     archive=settings.archive_folder.resolve()
@@ -236,19 +327,24 @@ def restore_backup(directory: Path, target: SQLiteOperationalStore, settings: Se
                 'Restore archive must be separate from database and scratch')
     require(target.journal_mode == 'DELETE','Restore target must request standalone DELETE storage')
     snapshot,manifest=_verified_artifact(directory,target.scratch_root)
-    archives,checkpoints=audit_recovery(snapshot,settings)
+    archives,checkpoints=audit_recovery(snapshot,settings,historical=historical)
     require((archives,checkpoints)==(manifest['archives_verified'],manifest['checkpoints_verified']),
             'Backup recovery inventory differs')
     with WorkerLease(target,allow_missing=True) as lease:
-        _exclusive_file(target.path)
-        source=storage.open_database(snapshot.path,root=snapshot.root,scratch_root=snapshot.scratch_root,read_only=True)
+        binding = _exclusive_file(target.path)
         try:
-            _copy_snapshot(source,target.path,timeout=timeout)
-        finally:
-            source.close()
-        _standalone(target)
-        audit_recovery(target,settings)
-        lease.bind_created_database()
+            source=storage.open_database(snapshot.path,root=snapshot.root,scratch_root=snapshot.scratch_root,read_only=True)
+            try:
+                _copy_snapshot(source,target.path,timeout=timeout)
+            finally:
+                source.close()
+            _standalone(target)
+            require(audit_recovery(target,settings,historical=historical) == (archives,checkpoints),
+                    'Restored recovery inventory differs')
+            lease.bind_created_database()
+        except BaseException:
+            _remove_target(target.path, binding)
+            raise
     # Restored storage is standalone DELETE. SQLiteWorker explicitly enables WAL
     # when starting it; pending AI attempts are retained, never sent again here.
     return target

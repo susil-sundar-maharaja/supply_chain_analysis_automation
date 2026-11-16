@@ -8,7 +8,6 @@ import sqlite3
 import subprocess
 import sys
 
-import psycopg
 import pytest
 
 from supply_chain_analytics.database import sqlite_storage as storage
@@ -27,10 +26,11 @@ from tests.sqlite_storage.test_processing import context, register, state
 def offline(monkeypatch):
     def forbidden(*args,**kwargs):
         raise AssertionError('Reliability tests forbid PostgreSQL and network access')
+    from tests.sqlite_fixture_rows import prohibit_postgresql
+    prohibit_postgresql(monkeypatch, forbidden)
     monkeypatch.setattr(socket.socket,'connect',forbidden)
+    monkeypatch.setattr(socket.socket,'connect_ex',forbidden)
     monkeypatch.setattr(socket,'create_connection',forbidden)
-    monkeypatch.setattr(psycopg,'connect',forbidden)
-    monkeypatch.setattr(psycopg.Connection,'connect',forbidden)
 
 
 def registered(context):
@@ -215,9 +215,14 @@ CHILD=r'''
 import socket,sqlite3,sys,json,os
 from pathlib import Path
 from uuid import UUID
-import psycopg
+import importlib.abc
+class DriverBlocker(importlib.abc.MetaPathFinder):
+ def find_spec(self, fullname, path=None, target=None):
+  if fullname.split('.')[0] in {'psycopg','psycopg_binary'}:
+   raise AssertionError('Offline child prohibits PostgreSQL imports')
+sys.meta_path.insert(0,DriverBlocker())
 def forbidden(*a,**kw): raise AssertionError("offline child network")
-socket.socket.connect=socket.create_connection=psycopg.connect=psycopg.Connection.connect=forbidden
+socket.socket.connect=socket.socket.connect_ex=socket.create_connection=forbidden
 from supply_chain_analytics.config.settings import Settings
 from supply_chain_analytics.sqlite_ops.store import SQLiteOperationalStore
 from supply_chain_analytics.sqlite_ops.reliability import SQLiteWorker

@@ -1,0 +1,548 @@
+{
+  "database_specs": [
+    {
+      "name": "customers",
+      "schema": "analytics",
+      "temp_name": "m5_customers",
+      "key": "customer_id",
+      "columns": [
+        "customer_id",
+        "customer_name",
+        "customer_type",
+        "first_seen_run_id",
+        "last_seen_run_id"
+      ],
+      "business_columns": [
+        "customer_name",
+        "customer_type"
+      ],
+      "master": true
+    },
+    {
+      "name": "products",
+      "schema": "analytics",
+      "temp_name": "m5_products",
+      "key": "product_id",
+      "columns": [
+        "product_id",
+        "product_name",
+        "product_category",
+        "default_unit_weight_kg",
+        "first_seen_run_id",
+        "last_seen_run_id"
+      ],
+      "business_columns": [
+        "product_name",
+        "product_category",
+        "default_unit_weight_kg"
+      ],
+      "master": true
+    },
+    {
+      "name": "suppliers",
+      "schema": "analytics",
+      "temp_name": "m5_suppliers",
+      "key": "supplier_id",
+      "columns": [
+        "supplier_id",
+        "supplier_name",
+        "supplier_city",
+        "supplier_lead_time_days",
+        "supplier_rating",
+        "first_seen_run_id",
+        "last_seen_run_id"
+      ],
+      "business_columns": [
+        "supplier_name",
+        "supplier_city",
+        "supplier_lead_time_days",
+        "supplier_rating"
+      ],
+      "master": true
+    },
+    {
+      "name": "plants",
+      "schema": "analytics",
+      "temp_name": "m5_plants",
+      "key": "plant_id",
+      "columns": [
+        "plant_id",
+        "plant_city",
+        "first_seen_run_id",
+        "last_seen_run_id"
+      ],
+      "business_columns": [
+        "plant_city"
+      ],
+      "master": true
+    },
+    {
+      "name": "warehouses",
+      "schema": "analytics",
+      "temp_name": "m5_warehouses",
+      "key": "warehouse_id",
+      "columns": [
+        "warehouse_id",
+        "warehouse_city",
+        "first_seen_run_id",
+        "last_seen_run_id"
+      ],
+      "business_columns": [
+        "warehouse_city"
+      ],
+      "master": true
+    },
+    {
+      "name": "carriers",
+      "schema": "analytics",
+      "temp_name": "m5_carriers",
+      "key": "carrier_id",
+      "columns": [
+        "carrier_id",
+        "carrier_name",
+        "first_seen_run_id",
+        "last_seen_run_id"
+      ],
+      "business_columns": [
+        "carrier_name"
+      ],
+      "master": true
+    },
+    {
+      "name": "vehicles",
+      "schema": "analytics",
+      "temp_name": "m5_vehicles",
+      "key": "vehicle_id",
+      "columns": [
+        "vehicle_id",
+        "vehicle_type",
+        "vehicle_capacity_kg",
+        "first_seen_run_id",
+        "last_seen_run_id"
+      ],
+      "business_columns": [
+        "vehicle_type",
+        "vehicle_capacity_kg"
+      ],
+      "master": true
+    },
+    {
+      "name": "orders",
+      "schema": "analytics",
+      "temp_name": "m5_orders",
+      "key": "order_id",
+      "columns": [
+        "order_id",
+        "customer_id",
+        "order_date",
+        "order_status",
+        "ingestion_run_id"
+      ],
+      "business_columns": [
+        "customer_id",
+        "order_date",
+        "order_status"
+      ],
+      "master": false
+    },
+    {
+      "name": "order_lines",
+      "schema": "analytics",
+      "temp_name": "m5_order_lines",
+      "key": "order_line_id",
+      "columns": [
+        "order_line_id",
+        "order_id",
+        "product_id",
+        "supplier_id",
+        "ordered_quantity",
+        "unit_price",
+        "order_value",
+        "unit_weight_kg",
+        "total_weight_kg",
+        "ingestion_run_id"
+      ],
+      "business_columns": [
+        "order_id",
+        "product_id",
+        "supplier_id",
+        "ordered_quantity",
+        "unit_price",
+        "order_value",
+        "unit_weight_kg",
+        "total_weight_kg"
+      ],
+      "master": false
+    },
+    {
+      "name": "production_records",
+      "schema": "analytics",
+      "temp_name": "m5_production_records",
+      "key": "production_order_id",
+      "columns": [
+        "production_order_id",
+        "order_line_id",
+        "plant_id",
+        "planned_production_qty",
+        "actual_production_qty",
+        "planned_start_date",
+        "actual_start_date",
+        "planned_completion_date",
+        "actual_completion_date",
+        "defective_quantity",
+        "downtime_minutes",
+        "ingestion_run_id"
+      ],
+      "business_columns": [
+        "order_line_id",
+        "plant_id",
+        "planned_production_qty",
+        "actual_production_qty",
+        "planned_start_date",
+        "actual_start_date",
+        "planned_completion_date",
+        "actual_completion_date",
+        "defective_quantity",
+        "downtime_minutes"
+      ],
+      "master": false
+    },
+    {
+      "name": "inventory_fulfillment",
+      "schema": "analytics",
+      "temp_name": "m5_inventory_fulfillment",
+      "key": "order_line_id",
+      "columns": [
+        "order_line_id",
+        "warehouse_id",
+        "opening_stock",
+        "received_quantity",
+        "available_stock",
+        "dispatched_quantity",
+        "closing_stock",
+        "reorder_level",
+        "stockout_flag",
+        "ingestion_run_id"
+      ],
+      "business_columns": [
+        "warehouse_id",
+        "opening_stock",
+        "received_quantity",
+        "available_stock",
+        "dispatched_quantity",
+        "closing_stock",
+        "reorder_level",
+        "stockout_flag"
+      ],
+      "master": false
+    },
+    {
+      "name": "shipments",
+      "schema": "analytics",
+      "temp_name": "m5_shipments",
+      "key": "shipment_id",
+      "columns": [
+        "shipment_id",
+        "order_line_id",
+        "carrier_id",
+        "vehicle_id",
+        "origin",
+        "destination",
+        "distance_km",
+        "pickup_date",
+        "promised_delivery_date",
+        "actual_delivery_date",
+        "shipped_quantity",
+        "delivered_quantity",
+        "damaged_quantity",
+        "shipment_status",
+        "freight_cost",
+        "freight_cost_per_kg",
+        "pickup_timestamp",
+        "delivered_timestamp",
+        "transit_time_hours",
+        "turnaround_time_hours",
+        "on_time_flag",
+        "in_full_flag",
+        "otif_flag",
+        "vehicle_utilization_pct",
+        "delivery_delay_days",
+        "damage_pct",
+        "delay_reason",
+        "ingestion_run_id"
+      ],
+      "business_columns": [
+        "order_line_id",
+        "carrier_id",
+        "vehicle_id",
+        "origin",
+        "destination",
+        "distance_km",
+        "pickup_date",
+        "promised_delivery_date",
+        "actual_delivery_date",
+        "shipped_quantity",
+        "delivered_quantity",
+        "damaged_quantity",
+        "shipment_status",
+        "freight_cost",
+        "freight_cost_per_kg",
+        "pickup_timestamp",
+        "delivered_timestamp",
+        "transit_time_hours",
+        "turnaround_time_hours",
+        "on_time_flag",
+        "in_full_flag",
+        "otif_flag",
+        "vehicle_utilization_pct",
+        "delivery_delay_days",
+        "damage_pct",
+        "delay_reason"
+      ],
+      "master": false
+    }
+  ],
+  "fk_requirements": [
+    [
+      "orders",
+      "customer_id",
+      "customers",
+      "customer_id"
+    ],
+    [
+      "order_lines",
+      "order_id",
+      "orders",
+      "order_id"
+    ],
+    [
+      "order_lines",
+      "product_id",
+      "products",
+      "product_id"
+    ],
+    [
+      "order_lines",
+      "supplier_id",
+      "suppliers",
+      "supplier_id"
+    ],
+    [
+      "production_records",
+      "order_line_id",
+      "order_lines",
+      "order_line_id"
+    ],
+    [
+      "production_records",
+      "plant_id",
+      "plants",
+      "plant_id"
+    ],
+    [
+      "inventory_fulfillment",
+      "order_line_id",
+      "order_lines",
+      "order_line_id"
+    ],
+    [
+      "inventory_fulfillment",
+      "warehouse_id",
+      "warehouses",
+      "warehouse_id"
+    ],
+    [
+      "shipments",
+      "order_line_id",
+      "order_lines",
+      "order_line_id"
+    ],
+    [
+      "shipments",
+      "carrier_id",
+      "carriers",
+      "carrier_id"
+    ],
+    [
+      "shipments",
+      "vehicle_id",
+      "vehicles",
+      "vehicle_id"
+    ]
+  ],
+  "meta": [
+    [
+      "otif_pct",
+      [
+        "OTIF",
+        "percent",
+        "promised_delivery_date"
+      ]
+    ],
+    [
+      "on_time_delivery_pct",
+      [
+        "On-Time Delivery",
+        "percent",
+        "promised_delivery_date"
+      ]
+    ],
+    [
+      "in_full_pct",
+      [
+        "In-Full",
+        "percent",
+        "promised_delivery_date"
+      ]
+    ],
+    [
+      "production_attainment_pct",
+      [
+        "Production Attainment",
+        "percent",
+        "actual_completion_date"
+      ]
+    ],
+    [
+      "schedule_adherence_pct",
+      [
+        "Schedule Adherence",
+        "percent",
+        "planned_completion_date"
+      ]
+    ],
+    [
+      "defect_rate_pct",
+      [
+        "Defect Rate",
+        "percent",
+        "actual_completion_date"
+      ]
+    ],
+    [
+      "good_yield_pct",
+      [
+        "Good Yield",
+        "percent",
+        "actual_completion_date"
+      ]
+    ],
+    [
+      "downtime_total",
+      [
+        "Downtime Total",
+        "minutes",
+        "actual_completion_date"
+      ]
+    ],
+    [
+      "downtime_average",
+      [
+        "Downtime Average",
+        "minutes",
+        "actual_completion_date"
+      ]
+    ],
+    [
+      "stockout_rate_pct",
+      [
+        "Stock-Out Rate",
+        "percent",
+        "order_date_proxy"
+      ]
+    ],
+    [
+      "reorder_breach_count",
+      [
+        "Reorder Breach Count",
+        "count",
+        "order_date_proxy"
+      ]
+    ],
+    [
+      "reorder_breach_pct",
+      [
+        "Reorder Breach",
+        "percent",
+        "order_date_proxy"
+      ]
+    ],
+    [
+      "average_transit_time",
+      [
+        "Average Transit Time",
+        "hours",
+        "actual_delivery_date"
+      ]
+    ],
+    [
+      "average_turnaround_time",
+      [
+        "Average Turnaround Time",
+        "hours",
+        "actual_delivery_date"
+      ]
+    ],
+    [
+      "average_delivery_delay",
+      [
+        "Average Delivery Delay",
+        "days",
+        "actual_delivery_date"
+      ]
+    ],
+    [
+      "damage_pct",
+      [
+        "Damage",
+        "percent",
+        "actual_delivery_date"
+      ]
+    ],
+    [
+      "total_freight_cost",
+      [
+        "Total Freight Cost",
+        "currency",
+        "pickup_date"
+      ]
+    ],
+    [
+      "average_freight_cost",
+      [
+        "Average Freight Cost",
+        "currency",
+        "pickup_date"
+      ]
+    ],
+    [
+      "freight_cost_per_kg",
+      [
+        "Freight Cost per KG",
+        "currency/kg",
+        "pickup_date"
+      ]
+    ],
+    [
+      "vehicle_utilization_pct",
+      [
+        "Vehicle Utilization",
+        "percent",
+        "pickup_date"
+      ]
+    ]
+  ],
+  "percentage_keys": [
+    "damage_pct",
+    "defect_rate_pct",
+    "good_yield_pct",
+    "in_full_pct",
+    "on_time_delivery_pct",
+    "otif_pct",
+    "production_attainment_pct",
+    "reorder_breach_pct",
+    "schedule_adherence_pct",
+    "stockout_rate_pct",
+    "vehicle_utilization_pct"
+  ]
+}

@@ -4,7 +4,7 @@ from datetime import date
 
 import pytest
 
-from supply_chain_analytics.kpi import AnalyticsFilters, KPIContractError, KPIService
+from supply_chain_analytics.kpi import AnalyticsFilters, KPIContractError
 
 
 def test_filters_are_immutable_normalized_and_deduplicated() -> None:
@@ -32,9 +32,4 @@ def test_invalid_filter_contracts_are_rejected(kwargs) -> None:
         AnalyticsFilters(**kwargs)
 
 
-def test_raw_grouping_values_are_rejected_before_database_access() -> None:
-    service = KPIService(object())
-    with pytest.raises(KPIContractError, match="interval must be"):
-        service.get_otif_trend(AnalyticsFilters(), "quarter")  # type: ignore[arg-type]
-    with pytest.raises(KPIContractError, match="dimension must be"):
-        service.get_kpi_breakdown("otif_pct", "customer")  # type: ignore[arg-type]
+

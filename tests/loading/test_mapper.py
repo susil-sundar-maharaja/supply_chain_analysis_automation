@@ -18,13 +18,30 @@ from supply_chain_analytics.loading.mapper import (
 from supply_chain_analytics.loading.models import LoadContractError
 
 
+from pathlib import Path
+
 SAMPLE = "data/sample/manufacturing_supply_chain_100k.csv"
 
 
 @pytest.fixture
 def accepted_frame() -> pd.DataFrame:
+    sample_path = Path(SAMPLE)
+    if not sample_path.exists():
+        fallback = Path("/home/susil/Projects/supply_chain_analysis_automation") / SAMPLE
+        if fallback.exists():
+            sample_path = fallback
+        else:
+            from tests.sqlite_fixture_rows import fixture_rows
+            raw = pd.DataFrame(list(fixture_rows()[:3])).loc[:, CANONICAL_COLUMNS]
+            raw.index = pd.Index(range(2, 5), name="source_row_number")
+            run_id = uuid4()
+            coerced = normalize_and_coerce(raw)
+            return evaluate_quality(
+                run_id, raw, coerced.dataframe, coerced.invalid_type_masks
+            ).accepted_dataframe
+
     raw = pd.read_csv(
-        SAMPLE,
+        sample_path,
         nrows=3,
         dtype="string",
         keep_default_na=False,

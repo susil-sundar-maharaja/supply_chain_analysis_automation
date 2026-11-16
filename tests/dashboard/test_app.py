@@ -11,12 +11,11 @@ from supply_chain_analytics.kpi import AnalyticsFilters, KPIBundle, KPIResult
 from supply_chain_analytics.dashboard.state import empty_filter_context
 
 APP_PATH = Path(__file__).resolve().parents[2] / "src" / "supply_chain_analytics" / "dashboard" / "app.py"
+PAGES_DIR = APP_PATH.parent / "pages"
 
 
 PAGE_FILES = (
     "executive.py",
-    "manufacturing.py",
-    "inventory.py",
     "delivery_freight.py",
     "customer_product.py",
     "data_quality.py",
@@ -25,7 +24,7 @@ PAGE_FILES = (
 )
 
 
-def test_entrypoint_and_all_eight_pages_load(dashboard_query_stubs) -> None:
+def test_entrypoint_and_all_six_pages_load(dashboard_query_stubs) -> None:
     app = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
     assert not app.exception
     assert app.title[0].value == "Executive Overview"
@@ -51,18 +50,17 @@ def test_filter_apply_propagates_and_reset_clears_context(dashboard_query_stubs)
 
 
 def test_missing_database_state_is_sanitized(dashboard_query_stubs, monkeypatch) -> None:
+    import sqlite3
     from supply_chain_analytics.dashboard import queries
-    from supply_chain_analytics.database.connection import DatabaseConnectionError
 
-    secret = "postgresql://user:password@private-host/db"
+    secret = "secret-database-path-do-not-leak"
     def raise_database_error():
-        raise DatabaseConnectionError(secret)
+        raise sqlite3.DatabaseError(secret)
 
     monkeypatch.setattr(queries, "get_run_freshness", raise_database_error)
     app = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
     assert not app.exception
     rendered = " ".join(item.value for item in app.error)
-    assert "PostgreSQL is unavailable" in rendered
     assert secret not in rendered
 
 
@@ -97,7 +95,9 @@ def test_inventory_no_load_zero_is_no_data_and_breakdown_explains_why(dashboard_
     from supply_chain_analytics.dashboard import queries
     monkeypatch.setattr(queries, "get_inventory_kpis", lambda filters: _inventory_with_count(eligible_rows=0))
 
-    app = AppTest.from_file(str(APP_PATH), default_timeout=30).run().switch_page("pages/inventory.py").run()
+    app = AppTest.from_file(str(PAGES_DIR / "inventory.py"), default_timeout=30)
+    app.session_state["dashboard_has_successful_load"] = False
+    app.run()
     assert not app.exception
     assert any(item.value == "No data" for item in app.subheader)
     assert any("No analytical data is available yet" in item.value for item in app.info)
@@ -108,7 +108,9 @@ def test_inventory_loaded_legitimate_zero_remains_zero(dashboard_query_stubs, mo
     monkeypatch.setattr(queries, "get_run_freshness", lambda: _successful_freshness())
     monkeypatch.setattr(queries, "get_inventory_kpis", lambda filters: _inventory_with_count(eligible_rows=2))
 
-    app = AppTest.from_file(str(APP_PATH), default_timeout=30).run().switch_page("pages/inventory.py").run()
+    app = AppTest.from_file(str(PAGES_DIR / "inventory.py"), default_timeout=30)
+    app.session_state["dashboard_has_successful_load"] = True
+    app.run()
     assert not app.exception
     assert any(item.value == "0" for item in app.subheader)
 
@@ -118,9 +120,11 @@ def test_inventory_loaded_filtered_no_eligible_records_shows_filter_empty_state(
     monkeypatch.setattr(queries, "get_run_freshness", lambda: _successful_freshness())
     monkeypatch.setattr(queries, "get_inventory_kpis", lambda filters: _inventory_with_count(eligible_rows=0))
 
-    app = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
+    app = AppTest.from_file(str(PAGES_DIR / "inventory.py"), default_timeout=30)
+    app.session_state["dashboard_has_successful_load"] = True
+    app.session_state["dashboard_page_title"] = "Inventory"
     app.session_state["filter_context"] = {**empty_filter_context(), "customer_ids": ("C-1",)}
-    app.switch_page("pages/inventory.py").run()
+    app.run()
     assert not app.exception
     assert any(item.value == "No data" for item in app.subheader)
     assert any("No data matches the selected filters" in item.value for item in app.info)
@@ -130,9 +134,11 @@ def test_no_load_trends_and_breakdowns_use_analytical_empty_message(dashboard_qu
     app = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
     assert not app.exception
     assert sum("No analytical data is available yet" in item.value for item in app.info) >= 2
-    app.switch_page("pages/manufacturing.py").run()
-    assert not app.exception
-    assert sum("No analytical data is available yet" in item.value for item in app.info) >= 2
+    mfg_app = AppTest.from_file(str(PAGES_DIR / "manufacturing.py"), default_timeout=30)
+    mfg_app.session_state["dashboard_has_successful_load"] = False
+    mfg_app.run()
+    assert not mfg_app.exception
+    assert sum("No analytical data is available yet" in item.value for item in mfg_app.info) >= 2
 
 
 def test_stale_run_keeps_successful_analytics_context(dashboard_query_stubs, monkeypatch) -> None:
@@ -142,9 +148,11 @@ def test_stale_run_keeps_successful_analytics_context(dashboard_query_stubs, mon
 
     app = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
     assert any("newer run is incomplete or failed" in item.value for item in app.sidebar.warning)
-    app.switch_page("pages/inventory.py").run()
-    assert not app.exception
-    assert any(item.value == "0" for item in app.subheader)
+    inv_app = AppTest.from_file(str(PAGES_DIR / "inventory.py"), default_timeout=30)
+    inv_app.session_state["dashboard_has_successful_load"] = True
+    inv_app.run()
+    assert not inv_app.exception
+    assert any(item.value == "0" for item in inv_app.subheader)
 
 
 def test_kpi_cards_use_stretch_containers_in_existing_navigation(dashboard_query_stubs, monkeypatch) -> None:

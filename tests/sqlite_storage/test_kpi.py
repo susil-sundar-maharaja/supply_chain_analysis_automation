@@ -11,14 +11,13 @@ import tempfile
 from uuid import UUID
 
 import pandas as pd
-import psycopg
 import pytest
 
 from supply_chain_analytics.database.sqlite_storage import SQLiteStorageError
 from supply_chain_analytics.etl import spool
 from supply_chain_analytics.etl.models import ETLTechnicalError
 from supply_chain_analytics.kpi.models import AnalyticsFilters, BreakdownDimension as Dim, KPIContractError, TrendInterval
-from supply_chain_analytics.loading.repository import DATABASE_SPECS
+from supply_chain_analytics.loading.contracts import DATABASE_SPECS
 from supply_chain_analytics.sqlite_poc_kpi import SQLitePoCKPIService
 from supply_chain_analytics.sqlite_poc_schema import connect_prototype, encode_scaled_decimal
 from supply_chain_analytics.sqlite_ops import kpi as module
@@ -58,11 +57,11 @@ def tmp_path(tmp_path_factory):
 def offline(monkeypatch):
     def forbidden(*args, **kwargs):
         raise AssertionError('SQLite KPI tests forbid PostgreSQL and network connections')
+    from tests.sqlite_fixture_rows import prohibit_postgresql
+    prohibit_postgresql(monkeypatch, forbidden)
     monkeypatch.setattr(socket.socket, 'connect', forbidden)
     monkeypatch.setattr(socket.socket, 'connect_ex', forbidden)
     monkeypatch.setattr(socket, 'create_connection', forbidden)
-    monkeypatch.setattr(psycopg, 'connect', forbidden)
-    monkeypatch.setattr(psycopg.Connection, 'connect', forbidden)
 
 
 @pytest.fixture
@@ -358,7 +357,7 @@ def test_empty_initialized_database_returns_twenty_null_safe_results(context):
 def test_existing_pure_ai_evidence_consumer_accepts_unchanged_response_contracts(permanent):
     # Compatibility only: no factory/provider/default changes or AI wiring.
     from datetime import datetime, timezone
-    from supply_chain_analytics.ai.evidence import assemble_evidence
+    from supply_chain_analytics.ai.evidence_core import assemble_evidence
     store, _, _ = permanent
     service = SQLiteKPIService(store)
     with store.transaction() as db:

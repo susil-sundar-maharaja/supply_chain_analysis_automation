@@ -61,6 +61,14 @@ def make_results(keys=None):
 
 @pytest.fixture
 def dashboard_query_stubs(monkeypatch):
+    from contextlib import contextmanager
+    from supply_chain_analytics.dashboard import sqlite_backend
+
+    @contextmanager
+    def _dummy_snapshot(store=None):
+        yield None
+
+    monkeypatch.setattr(sqlite_backend, "dashboard_snapshot", _dummy_snapshot)
     executive_filters: list[AnalyticsFilters] = []
     bundle = lambda domain: KPIBundle(domain, AnalyticsFilters(), make_results())
     monkeypatch.setattr(queries, "get_run_freshness", lambda: {"latest": None, "last_successful": None, "stale": False})
@@ -102,8 +110,4 @@ def empty_run_id():
     return uuid4()
 
 
-@pytest.fixture(autouse=True)
-def legacy_query_contract_backend(monkeypatch):
-    # These tests stub the retained PostgreSQL query contracts. SQLite end-to-end
-    # rendering is exercised independently in tests/sqlite_storage.
-    monkeypatch.setenv('SCA_BACKEND', 'postgresql')
+

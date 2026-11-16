@@ -10,7 +10,6 @@ import sqlite3
 from uuid import uuid4
 
 import pytest
-import psycopg
 
 from supply_chain_analytics.etl.models import ETLTechnicalError
 from supply_chain_analytics.database import sqlite_storage as storage
@@ -24,10 +23,11 @@ from supply_chain_analytics.sqlite_poc_schema import (
 def no_network(monkeypatch):
     def forbidden(*args, **kwargs):
         raise AssertionError('Foundation tests forbid network access')
+    from tests.sqlite_fixture_rows import prohibit_postgresql
+    prohibit_postgresql(monkeypatch, forbidden)
     monkeypatch.setattr(socket.socket, 'connect', forbidden)
+    monkeypatch.setattr(socket.socket, 'connect_ex', forbidden)
     monkeypatch.setattr(socket, 'create_connection', forbidden)
-    monkeypatch.setattr(psycopg, 'connect', forbidden)
-    monkeypatch.setattr(psycopg.Connection, 'connect', forbidden)
 
 
 @pytest.fixture
@@ -211,7 +211,7 @@ def test_operational_timestamp_canonicalization():
 
 
 def test_all_business_tables_persist_existing_fixture_and_validate_views(location, monkeypatch):
-    from tests.sqlite_poc import test_loader as fixtures
+    from tests import sqlite_fixture_rows as fixtures
     path, params = initialize(location)
     def permanent_run(db, run_id):
         value = str(run_id)
@@ -229,12 +229,44 @@ def test_all_business_tables_persist_existing_fixture_and_validate_views(locatio
             assert len(db.execute(f'SELECT * FROM {name}').fetchall()) == 1
 
 
+OPERATIONAL_COLUMNS = {
+    'ingestion_files': {
+        'file_id', 'checksum_sha256', 'original_filename', 'archived_path', 'file_size_bytes', 'source_type', 'created_at',
+    },
+    'ingestion_runs': {
+        'ingestion_run_id', 'file_id', 'source_type', 'source_identifier', 'original_filename',
+        'status', 'source_row_count', 'accepted_row_count', 'quarantined_row_count',
+        'duplicate_row_count', 'error_count', 'warning_count', 'replay_of_run_id',
+        'received_at', 'started_at', 'completed_at', 'failure_code', 'failure_message',
+    },
+    'etl_checkpoints': {
+        'ingestion_run_id', 'accepted_sha256', 'dq_sha256', 'transformation_version',
+        'settings_sha256', 'invalid_mask_order', 'batch_status', 'source_row_count',
+        'accepted_row_count', 'quarantined_row_count', 'duplicate_row_count', 'dq_event_count', 'created_at',
+    },
+    'quarantined_records': {
+        'quarantine_id', 'ingestion_run_id', 'source_row_number', 'record_type', 'business_key',
+        'raw_record', 'reason_code', 'reason_message', 'resolution_status', 'created_at', 'resolved_at',
+    },
+    'data_quality_events': {
+        'event_id', 'ingestion_run_id', 'source_row_number', 'record_type', 'business_key',
+        'field_name', 'rule_code', 'issue_type', 'severity', 'action', 'before_value',
+        'after_value', 'message', 'quarantine_id', 'created_at',
+    },
+    'ai_insight_generations': {
+        'generation_id', 'ingestion_run_id', 'request_key', 'filter_hash', 'evidence_hash',
+        'generation_no', 'status', 'evidence_snapshot', 'validated_output', 'model_id',
+        'prompt_version', 'schema_version', 'prompt_tokens', 'completion_tokens',
+        'total_tokens', 'safe_error_code', 'created_at', 'started_at', 'lease_expires_at', 'finished_at',
+    },
+}
+
+
 def test_operational_columns_cover_existing_contract(location):
-    from supply_chain_analytics.database import tables
     path, params = initialize(location)
     with closing(storage.open_database(path, **params)) as db:
         for name in schema.OPERATIONAL_TABLES:
-            assert {column.name for column in getattr(tables, name).columns} == {
+            assert OPERATIONAL_COLUMNS[name] == {
                 row[1] for row in db.execute(f'PRAGMA table_info({name})')}
 
 

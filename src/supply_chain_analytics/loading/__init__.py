@@ -1,6 +1,5 @@
-"""M5 PostgreSQL loading public API."""
+"""M5 loading public API."""
 
-from supply_chain_analytics.loading.loader import DataLoader
 from supply_chain_analytics.loading.models import (
     LoadConflictError,
     LoadContractError,
@@ -12,7 +11,6 @@ from supply_chain_analytics.loading.models import (
 )
 
 __all__ = [
-    "DataLoader",
     "LoadConflictError",
     "LoadContractError",
     "LoadError",
