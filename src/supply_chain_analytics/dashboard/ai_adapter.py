@@ -11,8 +11,7 @@ from uuid import UUID
 from supply_chain_analytics.ai.models import (
     GenerationStatus, PersistedGenerationRecord, SafeErrorCode, sha256_json,
 )
-from supply_chain_analytics.ai.repository import AIInsightRepository
-from supply_chain_analytics.ai.service import AIInsightService, GenerationOutcome, GenerationResult
+from supply_chain_analytics.ai.generation_core import GenerationOutcome, GenerationResult
 from supply_chain_analytics.dashboard import queries
 from supply_chain_analytics.kpi.models import AnalyticsFilters
 
@@ -65,10 +64,10 @@ def eligible_run_id() -> UUID | None:
 
 def _repository():
     from supply_chain_analytics.dashboard.sqlite_backend import configured_store, sqlite_selected
-    if sqlite_selected():
-        from supply_chain_analytics.sqlite_ops.ai import SQLiteAIInsightRepository
-        return SQLiteAIInsightRepository(configured_store())
-    return AIInsightRepository(queries.get_engine())
+    if not sqlite_selected():
+        raise RuntimeError("PostgreSQL AI repository is retired; only SQLite is supported.")
+    from supply_chain_analytics.sqlite_ops.ai import SQLiteAIInsightRepository
+    return SQLiteAIInsightRepository(configured_store())
 
 
 def read_history(run_id: UUID) -> tuple[PersistedGenerationRecord, ...]:
@@ -82,10 +81,10 @@ def read_generation(generation_id: UUID) -> PersistedGenerationRecord | None:
 def generate(run_id: UUID, filters: AnalyticsFilters) -> GenerationResult:
     """Called only by the page's explicit Generate Insights button."""
     from supply_chain_analytics.dashboard.sqlite_backend import configured_store, sqlite_selected
-    if sqlite_selected():
-        from supply_chain_analytics.sqlite_ops.ai_service import SQLiteAIInsightService
-        return SQLiteAIInsightService(configured_store()).generate(run_id, filters)
-    return AIInsightService(queries.get_engine()).generate(run_id, filters)
+    if not sqlite_selected():
+        raise RuntimeError("PostgreSQL AI service is retired; only SQLite is supported.")
+    from supply_chain_analytics.sqlite_ops.ai_service import SQLiteAIInsightService
+    return SQLiteAIInsightService(configured_store()).generate(run_id, filters)
 
 
 def selected_filter_hash(filters: AnalyticsFilters) -> str:

@@ -27,6 +27,7 @@ class Settings(BaseSettings):
         extra="ignore",
         case_sensitive=False,
         populate_by_name=True,
+        hide_input_in_errors=True,
     )
 
     application_backend: Literal["postgresql", "sqlite"] = Field(
@@ -46,6 +47,30 @@ class Settings(BaseSettings):
 
     database_url: SecretStr | None = Field(default=None, validation_alias="DATABASE_URL")
     groq_api_key: SecretStr | None = Field(default=None, validation_alias="GROQ_API_KEY")
+    chatbot_live_groq_enabled: bool = Field(default=False, validation_alias="CHATBOT_LIVE_GROQ_ENABLED")
+    chatbot_session_token_budget: int = Field(default=20_000, ge=1024, le=20_000, validation_alias="CHATBOT_SESSION_TOKEN_BUDGET")
+    chatbot_max_turns: int = Field(default=40, ge=1, le=40, validation_alias="CHATBOT_MAX_TURNS")
+    chatbot_model_id: str = Field(default="openai/gpt-oss-20b", validation_alias="CHATBOT_MODEL_ID")
+    chatbot_request_timeout_seconds: float = Field(default=20.0, ge=5.0, le=20.0, validation_alias="CHATBOT_REQUEST_TIMEOUT_SECONDS")
+    chatbot_max_llm_calls_per_turn: int = Field(default=6, ge=1, le=6, validation_alias="CHATBOT_MAX_LLM_CALLS_PER_TURN")
+    chatbot_max_plan_steps: int = Field(default=5, ge=1, le=5, validation_alias="CHATBOT_MAX_PLAN_STEPS")
+    chatbot_max_tool_steps_per_turn: int = Field(default=8, ge=1, le=8, validation_alias="CHATBOT_MAX_TOOL_STEPS_PER_TURN")
+    chatbot_max_question_length: int = Field(default=500, ge=50, le=500, validation_alias="CHATBOT_MAX_QUESTION_LENGTH")
+    chatbot_max_evidence_bytes: int = Field(default=16_384, ge=1024, le=16_384, validation_alias="CHATBOT_MAX_EVIDENCE_BYTES")
+    chatbot_max_groups_per_tool: int = Field(default=20, ge=1, le=20, validation_alias="CHATBOT_MAX_GROUPS_PER_TOOL")
+    chatbot_planner_max_completion_tokens: int = Field(default=512, ge=64, le=512, validation_alias="CHATBOT_PLANNER_MAX_COMPLETION_TOKENS")
+    chatbot_answer_max_completion_tokens: int = Field(default=1024, ge=64, le=1024, validation_alias="CHATBOT_ANSWER_MAX_COMPLETION_TOKENS")
+    chatbot_plan_retry_budget: int = Field(default=2, ge=0, le=2, validation_alias="CHATBOT_PLAN_RETRY_BUDGET")
+    chatbot_answer_retry_budget: int = Field(default=2, ge=0, le=2, validation_alias="CHATBOT_ANSWER_RETRY_BUDGET")
+    chatbot_carrier_stale_months: int = Field(default=6, ge=1, le=36, validation_alias="CHATBOT_CARRIER_STALE_MONTHS")
+    chatbot_audit_log_enabled: bool = Field(default=False, validation_alias="CHATBOT_AUDIT_LOG_ENABLED")
+    chatbot_audit_log_path: Path = Field(
+        default=Path.home() / "SupplyChainAnalytics" / "audit" / "chatbot_turns.jsonl",
+        validation_alias="CHATBOT_AUDIT_LOG_PATH",
+    )
+    chatbot_audit_max_bytes: int = Field(
+        default=10 * 1024 * 1024, ge=1024 * 1024, le=100 * 1024 * 1024, validation_alias="CHATBOT_AUDIT_MAX_BYTES"
+    )
     automatic_ai_generation: bool = Field(
         default=False, validation_alias="AUTOMATIC_AI_GENERATION"
     )
@@ -115,6 +140,27 @@ class Settings(BaseSettings):
         if not value.is_absolute() or ".." in value.parts:
             raise ValueError("ETL_SCRATCH_FOLDER must be an absolute path without traversal")
         return value
+
+    @field_validator("chatbot_audit_log_path")
+    @classmethod
+    def validate_audit_log_path(cls, value: Path) -> Path:
+        if not value.is_absolute() or ".." in value.parts:
+            raise ValueError("CHATBOT_AUDIT_LOG_PATH must be an absolute path without traversal")
+        if value.suffix != ".jsonl":
+            raise ValueError("CHATBOT_AUDIT_LOG_PATH must end in .jsonl")
+        if not value.is_relative_to(Path.home()):
+            raise ValueError("CHATBOT_AUDIT_LOG_PATH must be inside the user home folder")
+        return value
+
+    @model_validator(mode="after")
+    def validate_audit_log_location(self) -> "Settings":
+        managed = (
+            PROJECT_ROOT, self.input_folder, self.archive_folder, self.rejected_folder, self.log_folder,
+            self.sqlite_root, self.sqlite_scratch_root, self.etl_scratch_folder,
+        )
+        if any(self.chatbot_audit_log_path.is_relative_to(folder) for folder in managed):
+            raise ValueError("CHATBOT_AUDIT_LOG_PATH must be outside project and managed data folders")
+        return self
 
     @model_validator(mode="after")
     def validate_ingestion_folders_and_timing(self) -> "Settings":

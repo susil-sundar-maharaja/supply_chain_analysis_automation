@@ -20,7 +20,7 @@ from supply_chain_analytics.ai.models import (
     InsightFinding, ValidatedInsight, canonical_json, jsonb_text_bytes,
 )
 from supply_chain_analytics.etl.models import ReasonCode, Severity
-from supply_chain_analytics.kpi.service import META
+from supply_chain_analytics.kpi.metadata import META
 
 
 PROMPT_VERSION = "m8b-prompt-v5"

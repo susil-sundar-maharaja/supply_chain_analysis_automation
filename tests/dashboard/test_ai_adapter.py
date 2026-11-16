@@ -10,7 +10,7 @@ from supply_chain_analytics.ai.models import (
     GenerationRequestIdentity, GenerationStatus, InsightFinding,
     PersistedGenerationRecord, SafeErrorCode, TokenUsage, ValidatedInsight,
 )
-from supply_chain_analytics.ai.service import GenerationOutcome, GenerationResult
+from supply_chain_analytics.ai.generation_core import GenerationOutcome, GenerationResult
 from supply_chain_analytics.dashboard import ai_adapter, queries
 from supply_chain_analytics.kpi.models import AnalyticsFilters
 from tests.ai_generation_support import make_snapshot
@@ -45,13 +45,13 @@ def test_eligible_run_uses_last_successful_not_latest_failed(monkeypatch):
     assert ai_adapter.eligible_run_id() is None
 
 
-def test_repository_and_service_use_cached_m7_engine(monkeypatch):
-    engine = object()
+def test_repository_and_service_use_sqlite_store(monkeypatch):
+    store = object()
     calls = []
 
     class FakeRepository:
         def __init__(self, given):
-            assert given is engine
+            assert given is store
 
         def history(self, run_id):
             calls.append(("history", run_id))
@@ -63,15 +63,15 @@ def test_repository_and_service_use_cached_m7_engine(monkeypatch):
 
     class FakeService:
         def __init__(self, given):
-            assert given is engine
+            assert given is store
 
         def generate(self, run_id, filters):
             calls.append(("generate", run_id, filters))
             return GenerationResult(GenerationOutcome.MISSING_KEY)
 
-    monkeypatch.setattr(queries, "get_engine", lambda: engine)
-    monkeypatch.setattr(ai_adapter, "AIInsightRepository", FakeRepository)
-    monkeypatch.setattr(ai_adapter, "AIInsightService", FakeService)
+    monkeypatch.setattr("supply_chain_analytics.dashboard.sqlite_backend.configured_store", lambda: store)
+    monkeypatch.setattr("supply_chain_analytics.sqlite_ops.ai.SQLiteAIInsightRepository", FakeRepository)
+    monkeypatch.setattr("supply_chain_analytics.sqlite_ops.ai_service.SQLiteAIInsightService", FakeService)
     run_id, generation_id = uuid4(), uuid4()
     filters = AnalyticsFilters(customer_ids=("C-1",))
     assert ai_adapter.read_history(run_id) == ()
