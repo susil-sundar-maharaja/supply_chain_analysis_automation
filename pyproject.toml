@@ -9,14 +9,12 @@ description = "Foundation for zero-touch B2B manufacturing supply-chain analytic
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
-    "alembic",
     "groq==1.7.0",
+    "langgraph==1.2.22",
     "numpy",
     "pandas",
     "pandera[pandas]>=0.30,<0.34",
     "pydantic-settings",
-    "SQLAlchemy",
-    "psycopg[binary]",
     "plotly>=7.1,<7.2",
     "python-dotenv",
     "streamlit>=1.65,<1.66",
@@ -32,6 +30,9 @@ dev = [
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+"supply_chain_analytics.recovery" = ["*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

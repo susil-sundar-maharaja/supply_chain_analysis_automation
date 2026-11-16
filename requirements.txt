@@ -1,0 +1,3 @@
+# Install this project and its declared dependencies from pyproject.toml.
+# Run from the project root: python3 -m pip install -r requirements.txt
+-e .

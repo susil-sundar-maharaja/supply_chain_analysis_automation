@@ -42,3 +42,7 @@ data/rejected/*
 .vscode/
 .DS_Store
 Thumbs.db
+
+# Local recovery and rollback state (never commit)
+.p0_d1_verification/
+.venv.legacy_rollback/
