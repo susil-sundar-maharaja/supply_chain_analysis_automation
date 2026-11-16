@@ -1,7 +1,34 @@
 # Batch Optimization Master Plan
 
 
-## Approved SQLite migration — current authority (updated 2026-10-29)
+## Approved SQLite migration — current authority (aligned 2026-10-30)
+
+### Present-state summary — documentation alignment only
+
+Permanent SQLite is the implemented default and authoritative local single-user
+store, distinct from disposable scratch. S5-A through S5-F2 are complete; F2
+baseline is `eb9da9d`. Legacy S6 has 100K output verification but only partial
+acceptance: full 100K processor replay and unfinished-boundary crash/recovery remain
+open. S6-O1 is closed at `c53344c365ae721e65977dd73ec6b13bbef4a866`; the later
+Linux launcher is locally verified and uncommitted. Detailed dated evidence below
+is preserved; earlier stage-local pending statements are historical, not current
+instructions to repeat work.
+
+Authoritative current status, verified milestone inventory, and execution order are maintained in [PROJECT_ROADMAP.md](PROJECT_ROADMAP.md).
+P0-R1 through P0-PG3 have reported milestone verifications in the isolated
+candidate. P0-CUTOVER review is blocked; see PROJECT_ROADMAP.md for the
+current gates. Full 100K processor replay and unfinished-boundary crash/recovery
+remain open S6 gates. The [chatbot plan](AI_ANALYTICS_CHATBOT_PLAN.md) remains
+future scope; chatbot is not implemented. Code Improvement Advisor review is
+active (`CODE_IMPROVEMENT_ADVISOR.md`).
+
+Monthly CSV files already add permanent valid new-key history; identical existing
+facts are no-ops and changed facts/conflicting masters fail closed. This alignment
+changes no chunk sizes, ETL rules, checkpoint identities or DQ behavior. The PRD
+quarantine denominator subtracts all removed duplicates; implemented batch DQ
+subtracts raw exact duplicates only. That discrepancy remains unresolved.
+
+### Approved migration decision and dated evidence
 
 The user approved SQLite as the permanent primary database for the single-user
 application on an 8 GB RAM Linux laptop. This decision supersedes the evaluation
@@ -216,13 +243,13 @@ watcher, KPI formula, PostgreSQL or AI-provider behavior changes.
   not add an AI orchestration path or run a provider inside a transaction.
 - `create_backup(worker, root)` uses SQLite's backup API on an open WAL database,
   copying 128 pages per step with a deadline (30 seconds by default; maximum 120).
-  Private UUID bundles contain a standalone DELETE-journal database in a dedicated
-  subdirectory and an atomically published, fsynced small checksum manifest. Schema,
+  Private UUID bundles contain `database/snapshot.sqlite` in standalone DELETE
+  mode and an atomically published, fsynced small checksum manifest. Schema,
   migration history, catalog, integrity and FKs are verified. Every archive and v2
   checkpoint is audited; completed business loads are verified through bounded
   replay and TEMP staging against an actual mode=ro database URI. No live database
-  is backed up by ordinary file copying. Failed bundles have no complete manifest
-  and are retained for review.
+  is backed up by ordinary file copying. Caught exceptions remove the owned
+  incomplete bundle; hard kills can leave incomplete bundles for operator review.
 - `restore_backup(bundle, new_store, settings)` verifies checksum, current schema,
   archive/checkpoint evidence and business consistency BEFORE creating a target.
   It exclusively creates a new file under a worker lock in an empty private root,
@@ -233,8 +260,9 @@ watcher, KPI formula, PostgreSQL or AI-provider behavior changes.
   archive root separately; the bundle verifies but does not embed those files.
 - Owned scratch is discarded only through S5-C's verified cleanup. Stale or already
   closed artifacts from killed/failed processes remain for verified review, not an
-  unsafe sweep. A failed restore may retain its exclusively created partial target
-  for diagnosis; it is never silently replaced or accepted as valid storage.
+  unsafe sweep. Caught restore exceptions remove the owned partial target and
+  sidecars; hard kills can retain them. Existing targets are never replaced or
+  accepted automatically. Persistent worker lock files are not deleted.
 
 **Verification:** combined SQLite/storage/POC/offline AI and shared batch/DQ/
 checkpoint/Linux-security regressions returned **345 passed, 0 failed, 9 skipped**
@@ -888,7 +916,66 @@ unfinished-boundary crash recovery, Windows execution, cloud/multi-user operatio
 and the separate quarantine-denominator policy remain open. S6 overall remains
 partially accepted; no new 100K execution or broader closeout is implied.
 
+#### Linux desktop launcher — 2026-10-29 (uncommitted)
+
+The user authorized autonomous implementation and focused verification after the
+five-file S6-O1 closeout commit `c53344c365ae721e65977dd73ec6b13bbef4a866`.
+Launcher changes are deliberately uncommitted; nothing was pushed. S6 100K replay
+and crash-recovery acceptance is still open; no new benchmark was run.
+
+- Added `dashboard/desktop.py`, `scripts/launch_dashboard.py` and focused
+  `tests/dashboard/test_desktop.py`; extended the existing dashboard sidebar and
+  README. No dependency, schema, KPI formula or ETL business-rule change.
+- Installed and validated per-user XFCE menu/Desktop entries using the project
+  venv; Desktop trusted metadata is set. No boot/login service or autostart entry.
+  One inherited kernel lock serializes concurrent clicks. A private Unix socket
+  controls a loopback-only Streamlit process and independent existing watcher.
+  A separately started SQLite worker is reused, never stopped by this launcher.
+- Readiness depends on Streamlit health, not CSV completion. Recorded statuses
+  and available row counts refresh every five seconds; no estimated percentage.
+  Closing a tab preserves processing. Stop/Restart signal managed processes and
+  allow current processing to finish without timed force-kills. The repository
+  `.gitkeep` marker is excluded by the desktop intake wrapper and preserved.
+- SQLite/WAL is forced; automatic AI is disabled in launcher sessions. Existing
+  secure open/schema/lease guards remain. Normal startup never initializes,
+  repairs or replaces storage. A missing database prompts for an explicit new
+  first-time initialization with Cancel as default; existing files are refused.
+- The configured default database remains absent and was never initialized or
+  opened during smoke verification. First-time operator confirmation in the
+  native dialog remains necessary. Restore/correct the path instead if prior
+  data is expected. No terminal commands are required for normal daily use.
+- One-time local permissions setup secured existing inbox/archive/rejected
+  directories to 0700 and `.env` to 0600, and removed group/other write permission
+  from `/home/susil/Projects`, the project root and its `data` directory. This was
+  necessary for unchanged ancestor-security guards; contents were preserved.
+  Prior modes were recorded locally in `/tmp/sca-launcher-original-permissions.json`.
+  Application startup does not perform permission repairs.
+- Private lifecycle logging is limited to three 256-KiB files; worker logs retain
+  existing redaction and four 5-MB files. Child console streams are discarded.
+  Stopped managed sessions leave no watcher, Streamlit or supervisor running.
+
+**Verification:** final project-venv command selected
+`tests/dashboard/test_desktop.py tests/dashboard/test_app.py
+ tests/sqlite_storage/test_dashboard.py`: **54 passed, 0 failed, 0 skipped** in
+17.69 seconds. Tests cover secure locks, simultaneous/repeated clicks, missing and
+incompatible storage preservation, explicit first-time choice, startup failure,
+real independent watcher/Streamlit startup, actual empty-database page rendering,
+status/count display and Stop control, marker preservation, graceful stop/restart,
+external lease reuse, private logs, all existing eight-page dashboard/filter/refresh
+regressions, and desktop-file validation. Real processes/storage use a new private
+disposable home fixture and loopback only; no existing application data, PostgreSQL
+connection, paid AI call or 100K input was used. Fixtures were removed after the
+processes stopped. Syntax checks passed. Original unrelated tracked/untracked file
+contents were hash-checked and preserved; the Git index remains empty.
+
 ### Rollback and stage gates
+
+**2026-10-30 scope clarification:** the following closeout authorizations describe
+their recorded stages, not current permission to commit, profile, run 100K, resume
+PostgreSQL work or implement features. Current authorization is documentation only.
+PostgreSQL retention remains in force until separately approved P0 disposition
+supersedes it; no removal or data-transfer operation has occurred. The current
+sequence and legacy S6 open gates are summarized above.
 
 Preserve the recorded commit, PostgreSQL assets, unrelated line-ending changes,
 `requirements.txt` and uncommitted S3-B files. Use a separate permanent SQLite file
@@ -905,6 +992,8 @@ Groq, further 100K execution, production optimization, next milestone or push is
 authorized. Unrelated files and unfinished S3-B work remain preserved.
 
 ## Historical plans below — superseded where they conflict with the decision above
+
+Historical O/S pending labels below record their original planning dates. They do not override the completed permanent migration or the partial S6 status above, and they authorize no renewed comparisons, cutover or benchmarks.
 
 ## Scope and decision boundary
 

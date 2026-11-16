@@ -1,6 +1,6 @@
 # Dashboard Design System
 
-This document specifies the M7 Streamlit dashboard's visual and interaction system, including the M8 AI Insights page. It does not authorize UI implementation, custom CSS, or dependency changes.
+This document specifies the M7 Streamlit dashboard's visual and interaction system, including the M8 AI Insights page. The existing AI Insights experience is a filter form with manual generation and saved findings. Authoritative project status and roadmap are maintained in [PROJECT_ROADMAP.md](PROJECT_ROADMAP.md). CHATBOT-M1 through CHATBOT-M5 are completed. The runtime agent harness is planned across AGENT-M1..AGENT-M8 (PRD §16.2–§16.5). This documentation alignment does not authorize UI implementation, custom CSS, dependencies, or unapproved provider calls.
 
 ## 1. Design Goals
 
@@ -182,6 +182,57 @@ AI content must be visually distinct from authoritative KPI cards and tables. Sh
 
 Never imply that AI output is authoritative data or that it changed a KPI, DQ decision, or source record.
 
+### Conversational AI Insights & Runtime Agent Harness Interface (PRD §16.2–§16.5)
+
+Preserve the existing design tokens, eight-page navigation and accessibility
+standards. CHATBOT-M1 through CHATBOT-M5 are complete. The runtime agent harness
+(CHATBOT-M5H) is partitioned into milestones AGENT-M1..AGENT-M8, with AGENT-M9 acceptance.
+Evolve the AI Insights entry experience into a structured Streamlit chat interface
+backed by the LangGraph runtime harness, question composer, and example prompts.
+Keep legacy saved M8 findings/evidence accessible in a read-only history subview;
+that durable generation history is distinct from the session-only conversation.
+
+- Show resolved customer/carrier IDs with local display names (tokenized during LLM
+  inference and detokenized only at final render), explicit date range, metric date
+  basis, priority and effective filters in editable context chips. Explicit turn scope
+  overrides valid inherited context. Max 1 clarification question per turn; max 2
+  consecutive clarification turns before returning safe fallback.
+- Support evidence-backed diagnosis and improvement responses for all twenty KPIs
+  using code recipes and `action_catalog`: observations → possible/supported contributors →
+  feasible advisory actions → measurable follow-up. AI cannot invent causes.
+- Carrier recommendations follow approved rules (PRD §16.3): customer + route + carrier
+  grouping; primary metric is cost per kg (`freight_cost` / total kg shipped), always
+  shown first with priority; basis is latest 10 shipments per group with date range shown
+  and 6-month stale warning. Carriers with zero shipments are excluded. Top 3 carriers
+  ranked for cost, speed, and OTIF with evidence IDs. Supersedes earlier minimum 30
+  shipments, 70% coverage floor, and strata standardization defaults.
+- Keep evidence tables/expanders readable on desktop/mobile, with currency-neutral
+  units, snapshot capture time, associated ready-run context and code-generated evidence IDs
+  (`E1`, `E2`, ...). Expose 3/6/12-month coverage and gaps; do not imply missing periods are zero.
+- Clear conversation removes session transcript/evidence; reset context clears
+  inherited filters without suggesting deletion of business data or saved M8 history.
+  Explain session lifetime and external Groq processing; offer deterministic-only
+  local controls. Do not persist transcripts or send raw records to the LLM.
+
+| Planned state | Visible behavior |
+| --- | --- |
+| Ambiguous request | Ask for a specific customer/carrier/period/unit choice before analysis |
+| Insufficient comparison evidence | Show available descriptive evidence and why ranking/recommendation is unavailable |
+| Unavailable/partial history | Show available dates/gaps and label partial windows; offer an explicit scope change |
+| Unsupported scope | Explain the unsupported filter/operation and allow a supported choice |
+| Interpreter unavailable | Do not guess a request; preserve prior answers and offer local KPI/entity/date controls |
+| Advisory provider error | Retain freshly computed tables; show a safe explicit retry without automatic replay |
+| Budget/query limit | Explain the limit and offer narrowing; no partial ranking or hidden resubmission |
+| New data committed | Recompute on the next submitted turn; disclose changed freshness and keep earlier answers historical |
+
+Loading text must identify the real stage without invented progress. Refresh,
+navigation and rerenders must make no new provider requests. Preserve keyboard
+focus, labeled controls, screen-readable status and readable horizontally scrolling
+tables. No cross-session transcript or context reuse. These behaviors require
+future mocked UI/interaction verification; they are not current acceptance claims.
+Detailed contracts and milestone coverage remain in the
+[chatbot plan](AI_ANALYTICS_CHATBOT_PLAN.md).
+
 ## 17. Empty States
 
 - **No data yet:** Explain that no successful analytical load exists and direct the user to run status or folder intake guidance.
@@ -219,7 +270,7 @@ When current processing is incomplete or failed, show the last successful run an
 - Avoid fragile selectors generated from transient DOM structure.
 - Separate database access and query contracts from rendering code.
 - Cache database reads deliberately, not automatically.
-- Tie cache invalidation to durable data or run state.
+- Current SQLite ordinary pages reopen a guarded snapshot per render and bypass legacy TTL caches. The existing AI page closes short evidence/history reads before inference. Planned chat recomputes on submission without cross-turn result caching; any later cache requires a commit-aware identity, not file mtime or latest run status alone.
 - Do not add a frontend dependency without a demonstrated need and milestone approval.
 
 ## 23. Design Consistency Checklist

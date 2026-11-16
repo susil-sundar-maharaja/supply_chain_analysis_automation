@@ -4,8 +4,9 @@
 
 This file records verified historical implementation progress, milestone baselines, verification results, and major durable architecture decisions. It provides historical context only.
 
-Current source code, current migrations, and the canonical project specifications take precedence if the implementation evolves. Requirements, architecture, engineering policy, and agent workflow remain in the following documents and are not duplicated here:
+Current source code, current migrations, and the canonical project specifications take precedence if the implementation evolves. Requirements, current authoritative roadmap, architecture, engineering policy, and agent workflow remain in the following documents and are not duplicated here:
 
+- [Authoritative Project Roadmap](PROJECT_ROADMAP.md) (authoritative current status, milestone inventory, and execution sequence)
 - [B2B Manufacturing Supply Chain Automation PRD](B2B_Manufacturing_Supply_Chain_Automation_PRD.md)
 - [Architecture](ARCHITECTURE.md)
 - [Engineering Rules](RULES.md)
@@ -13,20 +14,41 @@ Current source code, current migrations, and the canonical project specification
 
 ## Current Status
 
-| Milestone | Status |
-|---|---|
-| M1 — Project Foundation | COMPLETE |
-| M2 — Database Schema | COMPLETE |
-| M3 — Folder Ingestion | COMPLETE |
-| M4 — ETL & Data Quality | COMPLETE |
-| M5 — PostgreSQL Data Loading | COMPLETE |
-| M6 — KPI Engine | COMPLETE |
-| M7 — Streamlit Dashboard | COMPLETE |
-| M8 — AI Insights | COMPLETE |
-| M9 — End-to-End Automation | COMPLETE |
-| M10 — Hardening & Interview Demo | Local technical and documentation verification complete; operational acceptance open; Meet rehearsal deferred |
+Authoritative current status, verified milestone inventory, and execution order are maintained in [PROJECT_ROADMAP.md](PROJECT_ROADMAP.md).
 
-**Current work:** M10-C3 documentation closeout. Whole-project operational acceptance remains open until an operator exercises and reviews the written setup/reset guide.
+| Milestone | Status | Details / Evidence |
+|---|---|---|
+| M1 — Project Foundation | COMPLETE | Commit `918891b` |
+| M2 — Database Schema | COMPLETE | Commit `a5399ab` |
+| M3 — Folder Ingestion | COMPLETE | Verified folder ingestion pipeline |
+| M4 — ETL & Data Quality | COMPLETE | Bounded Pandera pipeline, quarantine |
+| M5 — PostgreSQL Data Loading | COMPLETE | Historical PostgreSQL transactional loader |
+| M6 — KPI Engine | COMPLETE | Commits `7a93fc3`, `ba9f846`, `9611f38` |
+| M7 — Streamlit Dashboard | COMPLETE | 8 operational pages, render snapshots |
+| M8 — AI Insights | COMPLETE | Commit `8582550` |
+| M9 — End-to-End Automation | COMPLETE | Commit `85825502` |
+| M10 — Hardening & Interview Demo | PARTIAL | Local verification complete; operator acceptance & Meet rehearsal open |
+| S5-A..S5-F2 — SQLite Default Cutover | COMPLETE | S5-F2 baseline `eb9da9d`; SQLite default local store |
+| S6 — 100K Performance Verification | PARTIAL | 100K output verified (443,644 rows); full replay & crash/recovery open |
+| S6-O1 — Bounded Scratch Reconstruction | COMPLETE | Commit `c53344c365ae721e65977dd73ec6b13bbef4a866` |
+| P0-A/B/C — Recovery Preservation | COMPLETE | Verified tree in `/home/susil/sca-p0-b-recovery-20261031`; restore in `sca-p0-c` |
+| P0-D1..D3-4 — Historical Verifier & Lifecycle | COMPLETE | 314 tests pass; scale compatibility up to 100K rows / 1,800s |
+| Supervised Historical 100K Audit (Trial 2) | COMPLETE | PASS (431.37s, memory peak 929 MB, swap 0, run `06a63731`) |
+| P0-R1 — 100K Backup/Restore Readiness | PENDING | Exact next milestone; isolated acceptance |
+| P0-R2 — Recovery Reconciliation | PENDING | Compatibility and remediation verification |
+| P0-PG1 — PostgreSQL Removal Review | PENDING | Source and dependency inventory |
+| P0-PG2 — PostgreSQL Code Removal | PENDING | Removal of psycopg, Alembic, legacy models |
+| P0-PG3 — SQLite-Only Verification | PENDING | Full regression in zero-PostgreSQL environment |
+| P0-CUTOVER — Live Operational Cutover | COMPLETE | Live cutover advisor PASS; 56 smoke and 12 integration tests |
+| CHATBOT-M1 — Read-Only Analytics Engine | COMPLETE | 120 tests and independent advisor PASS in `sca_workspace/evidence/CHATBOT-M1` |
+| CHATBOT-M2 — Conversational Interpretation | COMPLETE | Retained final advisor and integration reports; normal live dispatch remains disabled |
+| CHATBOT-M3 — Carrier Comparison | COMPLETE | 375 tests and independent advisor PASS in `sca_workspace/evidence/CHATBOT-M3` |
+| CHATBOT-M4 — KPI Diagnosis & Actions | COMPLETE | 436 tests and independent advisor PASS in `sca_workspace/evidence/CHATBOT-M4` |
+| CHATBOT-M5 — Rolling & Calendar Periods | COMPLETE | 473 tests and independent advisor re-review PASS in `sca_workspace/evidence/CHATBOT-M5` |
+| AGENT-M1..AGENT-M8 — Runtime Agent Harness | PLANNED | CHATBOT-M5H scope; per-agent contracts, LLMGateway, Planner NLU, code validators, carrier rules (PRD §16.2–§16.5) |
+| AGENT-M9 — Security, Accuracy & Acceptance | PLANNED | Former CHATBOT-M6 scope; end-to-end acceptance of harnessed system |
+
+**Current work (2026-11-02):** Documentation consolidation and authoritative roadmap alignment ([PROJECT_ROADMAP.md](PROJECT_ROADMAP.md)). Historical audit passed; full 100K backup/restore, PostgreSQL removal, and live deployment remain pending.
 
 ## M1 — Project Foundation
 
@@ -445,10 +467,24 @@ Google Meet screen sharing on the target 8 GB laptop was **deferred by the proje
 | Intake | Folder-only intake through `data/inbox/`; Gmail/email ingestion is permanently excluded. |
 | Raw Data | Accepted raw CSV is retained as an immutable audit and replay archive. |
 | Data Representation | No persisted CSV-to-JSON intermediate. |
-| Authoritative Store | PostgreSQL is authoritative for cleaned relational business data. |
+| Authoritative Store — original milestone decision | PostgreSQL was authoritative at original M1–M10 delivery; superseded for current local operation by the later SQLite decision below. |
 | Data Quality | Deterministic data quality precedes AI; unsafe records are quarantined rather than silently removed. |
 | AI | AI is advisory only and cannot modify authoritative records or replace deterministic KPIs. |
 | Protected Dataset Assets | Generator business logic, generator seed, sample CSV, and issue manifest require explicit approval before modification. The issue manifest is test-only and must never be loaded as business data. |
+
+### Later authority decision — permanent SQLite (2026-10-29)
+
+The approved migration made permanent SQLite authoritative for the local
+single-user application, with twelve business tables, six operational tables and
+four analytical views, separate from disposable scratch. Original PostgreSQL
+implementations, commits, migrations and measured results above remain historical
+facts. PostgreSQL code/dependencies still exist as legacy rollback reference;
+the planned SQLite-only future requires separately approved P0 removal. New
+SQLite loads do not automatically transfer back to PostgreSQL. Chatbot plans do
+not change the twenty canonical KPI definitions or close operational/S6 gates.
+
+This dated supersession records the later durable architecture decision; it does
+not rewrite historical milestone verification or mark P0/chatbot work complete.
 
 ## Verification Baselines
 
@@ -463,6 +499,34 @@ Google Meet screen sharing on the target 8 GB laptop was **deferred by the proje
 | M7 | `acad756` | 216 passed, 5 intentional skips; 100K: 1 passed; populated visual review passed | No new migration; head `f6a7b8c9d0e1`; four M6 views preserved | Passed | Clean |
 
 These are historical verified milestone baselines and were not rerun solely for creation of `MILESTONES.md`. The M4 opt-in full 100,000-row ETL test and the M5 opt-in full 100,000-row loading test were executed separately and passed.
+
+## P0 — Recovery Preservation, Historical Verifier, and Supervised Audit
+
+### Status and Baselines
+
+- **Status:** COMPLETED (historical recovery preservation, authenticated verifier v1, shared contracts, lifecycle acceptance, and supervised historical 100K audit Trial 2)
+- **Evidence Roots:**
+  - P0-B: `/home/susil/sca-p0-b-recovery-20261031` (1.1 GB tar, git-fsck clean, 81 authenticated source files, Python 3.12.3 frozen runtime)
+  - P0-C: `/home/susil/sca-p0-c-20261031-8rgyxc44` (standalone SQLite restore audit, 11 checks PASS, restored business data)
+  - P0-D3-4 Regression: 314 passed, 0 failed, 0 skipped (`audit-policy-evidence/`)
+  - 100K Supervision Trial 1: `/home/susil/sca-p0-100k-supervision/20261102-161852-audit-52ed5a` (stopped by host swap IO guard, cgroup swap was 0)
+  - 100K Supervision Trial 2: `/home/susil/sca-p0-100k-supervision/20261102-171246-audit-1ee416` (PASS, elapsed 431.37s, cgroup peak memory 929,112,064 bytes, swap 0, inputs unchanged, cleanup PASS)
+
+### Objective
+
+Preserve forensic verification assets, decouple historical recovery from live application startup, establish authenticated execution of frozen historical source in an isolated subprocess (`historical_v1.py`), enforce scale compatibility up to 100,000 rows / 1,800 seconds, and prove supervised historical 100K audit execution.
+
+### Implemented
+
+- SHA-256 pinned JSON profile pinning 81 verified historical source files, dependency manifest, and 11 identity inputs.
+- Authenticated subprocess runner (`-I -B`) verifying source fingerprints before and after execution, stripping env, and blocking network/PostgreSQL access.
+- `HistoricalAuditPolicy` context manager for explicit row and timeout limits (default 5,000 / 180s; explicit policy up to 100,000 / 1,800s).
+- Mixed backup and restore verification; 3-month simulated lifecycle acceptance.
+- Supervised systemd cgroup execution harness under `/home/susil/sca-p0-100k-supervision` with 2 GiB memory cap, 256 MiB swap cap, and 1-second telemetry.
+
+### Boundary After Completion
+
+P0 recovery and historical audit are verified. P0-CUTOVER and CHATBOT-M1 through CHATBOT-M5 are completed. The runtime agent harness (CHATBOT-M5H) is partitioned into AGENT-M1..AGENT-M8, followed by AGENT-M9 acceptance (former CHATBOT-M6), governed by PRD §16.2–§16.5.
 
 ## Rules for Maintaining This History
 

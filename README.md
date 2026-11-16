@@ -5,17 +5,28 @@ folder intake → immutable raw archive → bounded ETL/DQ → atomic loading of
 business tables → twenty KPIs → eight Streamlit pages → optional Groq insights
 and saved generation history. Unsafe rows are quarantined with evidence.
 
-The [PRD](B2B_Manufacturing_Supply_Chain_Automation_PRD.md),
+The [Authoritative Project Roadmap](PROJECT_ROADMAP.md) defines current project status,
+milestone baselines, and execution sequence. The [PRD](B2B_Manufacturing_Supply_Chain_Automation_PRD.md),
 [architecture](ARCHITECTURE.md), [rules](RULES.md), [dashboard design](DESIGN.md)
-and [current milestone results](BATCH_OPTIMIZATION_PLAN.md) define the contracts.
+and [current milestone results](BATCH_OPTIMIZATION_PLAN.md) define system contracts.
 M1–M10 historical PostgreSQL results are retained below. S5-F2 makes SQLite the
-local application default; S6 100K resource verification is a separate gate.
+local application default (baseline `eb9da9d`). Legacy S6 records 100K output
+verification but partial acceptance; full processor replay and unfinished-boundary
+crash/recovery remain open. S6-O1 is closed.
+
+P0-CUTOVER is complete (live cutover advisor PASS; 56 smoke and 12 integration
+tests). CHATBOT-M1 through CHATBOT-M5 are complete (retained advisor PASS across all stages).
+Chatbot status (2026-11-16): P0-CUTOVER, CHATBOT-M1..M5, AGENT-M1..M9 (CHATBOT-M5H + former M6) and AGENT-FIX-P0, P1, P1B, P2A, P2B, P2C, P2D are complete. No next milestone is approved. Normal live Groq dispatch remains disabled. Requirements: PRD §16.2–§16.5. The 15 GiB cutover
+admission policy applies to future cutover operations, not normal startup.
+The Code Improvement Advisor review protocol is active
+in `CODE_IMPROVEMENT_ADVISOR.md`.
 
 ## Setup and first-time initialization
 
 Use Python 3.12 on Linux or Windows. No PostgreSQL server, service, port,
-database account or password is needed. SQLite is supplied by Python; existing
-SQLAlchemy/psycopg dependencies remain installed for retained rollback code.
+database account or password is needed. SQLite is supplied by Python. This candidate has completed the reported P0-PG2
+PostgreSQL retirement; inspect current packaging for the actual dependency set.
+Reproduce the native identity runtime versions before checkpoint-sensitive work.
 
 Linux:
 
@@ -59,9 +70,70 @@ for automation. Relative intake/archive/rejected/log paths resolve from the proj
 root. New archive/rejected locations are secured; existing insecure locations fail
 closed. Keep `.env` private and never commit it.
 
+## Linux Mint XFCE: one-click dashboard
+
+**Machine-specific record (2026-10-29):** the application/menu icon **Supply Chain
+Analytics** and its Desktop shortcut were installed and verified for this checkout.
+Launcher implementation remains uncommitted; a fresh checkout does not imply
+those local shortcuts are installed. Open the icon (double-click on the Desktop with the
+usual XFCE mouse settings). No terminal, PostgreSQL, database credentials, login
+service or repeated setup is required. The shortcut selects this project's
+`.venv/bin/python` automatically; keep the project and virtual environment at their
+installed locations. On another checkout, the explicit installer is
+`python scripts/launch_dashboard.py --install`; reinstall after moving the project.
+The installer preserves a differing existing shortcut and adds no autostart entry.
+
+**Recorded first-use state on 2026-10-29:** the configured default database was absent; this documentation task did not recheck or open it.
+The first click shows a dialog with the exact configured path. Only for first-time
+use, choose **Create new database** to explicitly run the existing secure initializer.
+Cancel is the default. If data existed previously, cancel and recover the configured
+path or restore a verified backup into new storage. Never create an empty replacement.
+Missing, damaged, insecure or incompatible existing storage is never repaired,
+replaced or migrated by this launcher. Initialization refuses every existing file.
+No application database was initialized during installation or verification; tests
+used exclusively new disposable storage. The local setup also secured the existing
+intake directories to 0700 and `.env` to 0600, and removed group/other write access
+from their three writable ancestor directories. File contents were preserved.
+Normal launcher startup only verifies existing permissions; it never repairs them.
+
+Each click reuses the running managed session and opens its loopback-only browser
+URL. A kernel lock prevents duplicate sessions even with simultaneous clicks; the
+port is selected automatically. Streamlit starts separately from folder ingestion,
+so opening the dashboard does not wait for CSV processing or startup recovery.
+The repository `.gitkeep` marker is ignored rather than treated as business input.
+The sidebar refreshes recorded run status/counts every five seconds; **Refresh data**
+refreshes charts and tables. Run History and Data Quality retain their existing
+operational evidence. No percentage or estimated completion time is invented.
+Automatic AI generation is disabled in the launcher session; manual generation is
+optional and requires a configured provider key and an explicit user action.
+
+Closing a browser tab leaves folder ingestion running independently. To exit fully,
+use **Stop application** in the sidebar, or right-click the application menu item
+and choose **Stop Supply Chain Analytics** where XFCE exposes desktop actions.
+**Restart Supply Chain Analytics** stops the managed session and starts it again.
+Shutdown lets current processing finish; it never force-kills a database transaction.
+During shutdown, wait before clicking again. No managed background processes remain
+after shutdown completes. A separately started worker holding this database's lease
+is reused and shown as **external worker**; the launcher never stops that worker.
+No launch occurs at boot or login.
+
+Startup failures show a native dialog. Check the configured database, private
+storage permissions and virtual environment; correct the cause and use Restart.
+Browser-launch failure leaves the running dashboard available at the local URL
+shown in the error. Lifecycle logs live in
+`~/.local/state/sca-desktop-<checkout-id>/launcher.log` (three files, 256 KiB each).
+Worker logs in its private `logs/` subdirectory retain existing redaction/rotation
+(four files, 5 MB each). Permissions are owner-only; unbounded child console output
+is discarded. No secrets or raw business payloads enter lifecycle logs.
+
+Verification uses new private disposable storage, never the configured application
+database. Daily desktop lifecycle is locally verified on Linux; the separate S6
+100K/replay/crash-recovery acceptance and Windows/cloud gates remain open.
+
 ## Start and use the application
 
-In separate terminals, using the project venv:
+For manual development startup (the Linux desktop shortcut handles both processes),
+use separate terminals with the project venv:
 
 ```sh
 .venv/bin/python -m supply_chain_analytics.ingestion.folder_watcher
@@ -78,10 +150,29 @@ hashes, replay identity and restart recovery remain unchanged. Missing or mismat
 checkpoints and ambiguous AI requests require manual recovery.
 
 Navigate Executive Overview, Manufacturing, Inventory, Delivery & Freight,
-Customer & Product, Data Quality, AI Insights and Run History. SQLite reads use a
-validated snapshot per render, bypassing PostgreSQL TTL caches; **Refresh data**
+Customer & Product, Data Quality, AI Insights and Run History. Ordinary SQLite pages use a
+validated snapshot per render, bypassing legacy PostgreSQL TTL caches; **Refresh data**
 shows newly committed state. Dashboard reads never ingest the raw CSV or calculate
 independent business formulas.
+
+### Permanent history and monthly intake — implemented
+
+The durable database is permanent business/operational storage; scratch is a
+separate disposable ETL workspace. Drop each new monthly CSV into the same inbox.
+Valid new keys add history; source removal and process restart do not erase
+accepted records. Out-of-order historical files can add valid earlier events.
+Identical content creates a duplicate receipt; identical existing facts are no-ops.
+Changed immutable facts or conflicting non-null master attributes fail closed;
+monthly files are not replacement snapshots or a correction/upsert interface.
+Keep immutable archives for audit and reviewed recovery. Capacity and query time
+are finite; 3/6/12-month results require actual loaded coverage.
+
+The current dashboard AI Insights page supports both manual M8 insight generation with saved
+history and the conversational analytics backend delivered across CHATBOT-M1 through CHATBOT-M5
+(20-KPI query engine, intent parser, carrier comparisons, KPI diagnosis recipes, and rolling/calendar periods).
+AGENT-M1..AGENT-M9 and AGENT-FIX-P0..P2D delivered the LangGraph runtime agent harness (PRD §16.2–§16.5),
+enforcing per-agent typed contracts, Planner NLU with name tokenization, code PlanValidator/Executor/EvidenceValidator,
+code recipes, and detokenized final rendering under strict per-turn caps.
 
 `AUTOMATIC_AI_GENERATION=false` is the default. Configure a private `GROQ_API_KEY`
 only when generation is wanted. Manual **Generate Insights** and optional automatic
@@ -89,6 +180,22 @@ generation reuse the bounded M8 evidence/validation service and save history in
 SQLite. Refresh does not call Groq. Saved matching successes are reused; ambiguous
 provider outcomes are not automatically replayed. Analytics remain valid when AI
 is unavailable. Groq `openai/gpt-oss-20b` is advisory and cannot alter business data.
+
+### Chatbot audit log
+
+The chatbot can write one privacy-safe JSONL record per turn (no question text,
+names or raw LLM output). It is off by default.
+
+- `CHATBOT_AUDIT_LOG_ENABLED=false` turns the audit file on or off.
+- `CHATBOT_AUDIT_LOG_PATH` is optional; default `~/SupplyChainAnalytics/audit/chatbot_turns.jsonl`.
+  It must be an absolute path without `..`, end in `.jsonl`, be inside your home folder,
+  and be outside the project, data, log, SQLite and scratch folders.
+- `CHATBOT_AUDIT_MAX_BYTES` is the maximum file size: default 10 MiB (10485760), allowed 1 MiB to 100 MiB.
+
+When enabled, the file is created 0600 and links are refused. If a write fails,
+that turn is still answered, then chat refuses later turns with "Chat is unavailable
+because its audit log cannot be written. Local KPI controls remain available."
+Restart after fixing the path.
 
 Stop both processes with Ctrl+C. Restart with the same commands and paths; do not
 rerun initialization. Repeated content creates a duplicate receipt without a second
@@ -112,25 +219,74 @@ activates WAL on restart before dashboard reads. Never copy a live database file
 alone or delete its WAL/SHM files. Do not overwrite the existing database for reset;
 choose a new explicit storage location and retain the prior database and archives.
 
-PostgreSQL modules, migrations and tests remain as rollback reference. Neither
+**Mixed-history stores (D3-3).** Back up or restore a store that contains
+historical P0-B checkpoints only with an explicit
+`sqlite_ops.backup.HistoricalAudit(source_root, python_executable)` pointing at
+the preserved, authenticated P0-B tree; omitting it fails closed with
+`Historical verifier configuration required` whenever a historical-logic
+checkpoint is referenced, so historical evidence is never validated by the
+native algorithm. Interrupted backups may leave an orphan UUID directory with no
+`manifest.json` — it is never a valid backup and can never be restored; delete
+that single directory yourself and create a fresh backup. Interrupted restores
+leave a refused target: restore never replaces an existing database path,
+including a directory at that filename. The parent database directory must be
+empty and private, so recovery is operator-controlled — stop all
+workers, remove the incomplete database file (and any journal/WAL/SHM sidecars)
+leaving the directory empty, then retry with the same verified artifact. Leftover
+`historical-audit-<uuid>` scratch directories after a failed audit are inert;
+later ingestion always creates fresh private scratch directories and never reuses
+them. Native checkpoint rollback is not automatic: restoring a backup restores
+snapshot-time checkpoint state only, and moving past it requires re-running ETL
+from the immutable raw archives. Unfinished historical runs are never recovered
+automatically by normal workers; the historical wrapper is audit-only. Historical
+subprocess limits (128 IDs per batch, 5,000 actual rows and 180 seconds by
+default, explicit ceilings of 100,000 aggregate rows and 1,800 seconds per child,
+64-KiB records, no separate OS memory cap) and the >128 mocked-boundary caveat are
+documented in `src/supply_chain_analytics/recovery/README.md`. The current native
+logic digest is
+`cd6f8d3d1dcb72ebeb5cb100eff5001f0830ac623315710865218a7b412776d3`.
+
+**Explicit historical audit limits (isolated P0 compatibility stage).** Use
+`historical_v1.historical_audit_policy(max_source_rows=approved_rows,
+subprocess_timeout=approved_seconds)` around synchronous backup/restore calls.
+It reaches the backup audit and both restore audits without changing `backup.py`.
+Direct historical API arguments override scope fields; omitted fields inherit the
+scope, then defaults. Nested scopes restore prior limits, including on exceptions;
+independent execution contexts remain isolated. Rows must be positive integers
+up to 100,000; timeout must be positive and finite, at most 1,800 seconds. Booleans
+and invalid types are rejected. The row allowance sums actual CSV records over
+all selected runs **per child batch**, not per archive. Two 100K runs in one fixed
+128-ID batch exceed the ceiling; no adaptive row-based batching or retries occur.
+The child deadline is separate from snapshot-copy `timeout=` and gives no
+whole-operation or memory guarantee. Larger limits still require explicit
+workload authorization; this small-fixture stage does not authorize or establish
+100K acceptance. See the [operator example and remaining restrictions](src/supply_chain_analytics/recovery/README.md#scoped-historical-audit-policy--2026-11-02).
+
+**Historical rollback policy:** P0-PG2 retired PostgreSQL runtime paths in this isolated candidate. Preserve historical records; live cutover remains separately gated.
+
+Historical PostgreSQL documentation and compatibility tests remain as records. Neither
 `DATABASE_URL` nor old `SCA_DASHBOARD_BACKEND=postgresql` selects PostgreSQL.
-Only an explicit `SCA_BACKEND=postgresql` selects the retained legacy application
-path. This is an operator rollback decision, not normal setup. After SQLite has
-accepted new records, rollback also needs a reviewed archive replay or data-transfer
-plan; switching the setting alone does not transfer those records.
+This candidate no longer provides an operational PostgreSQL application path.
+`SCA_BACKEND=postgresql` is a historical setting and must not be used as a
+rollback procedure. Any rollback after SQLite accepted records requires a
+separately reviewed archive replay or data-transfer plan.
 
 ## Verification and limits
 
 Small disposable SQLite acceptance covers the full pipeline, all pages/KPIs,
 initialization, restart, duplicates, dashboard refresh, backup/restore and mocked
-AI. PostgreSQL connections and real Groq inference are prohibited for S5-F2.
-See the current plan for exact commands, counts and outcomes. Focused tests run
-before one broader offline regression; legacy PostgreSQL integration tests and
-Alembic/smoke commands are outside this SQLite acceptance.
+AI. PostgreSQL connections and real Groq inference were prohibited for S5-F2.
+See the historical plan for exact S5-F2 commands, counts and outcomes. For
+P0-CUTOVER, 975 tests have been collected but full unified regression remains
+incomplete; final focused evidence is 314 passed. Retired PostgreSQL integration
+and Alembic/smoke commands are not candidate verification targets.
 
-The 100K dataset, Windows execution, live-provider behavior, cloud deployment,
-multi-user operation and laptop resource measurements are not verified by this
-cutover. S6 requires separate authorization. The existing quarantine-denominator
+S5-F2 itself did not verify 100K resources. Later legacy S6 recorded 100K output
+verification and sampled resources; its full processor replay and unfinished-boundary
+crash/recovery remain unverified. S6-O1 records a separate small-workload optimization
+and comparison, not a new 100K result. Further workloads need separate approval.
+Current-head Windows execution, SQLite live-provider behavior, cloud deployment,
+multi-user operation and long-history capacity remain separate gates. The existing quarantine-denominator
 business-policy question remains open; no business formula or DQ rule changed.
 
 ## Historical PostgreSQL M10 Performance and Reliability
@@ -147,7 +303,13 @@ M10-C2 tested the actual watcher and M9 worker with the supported polling observ
 
 Use the dashboard's **Date range** control and **Apply** to select `2026-07-01` through `2026-07-31`, `2026-08-01` through `2026-08-31`, or `2026-07-01` through `2026-08-31`. After August ingestion, click **Refresh data** if the prior result is cached. August's 31-day KPI-card comparison uses the equal-length July 1-31 period where that comparison is supported. Each KPI keeps its own authoritative business date: for example, service uses promised delivery, production attainment uses actual completion, freight uses pickup, and inventory uses `order_date_proxy`, which is not an inventory snapshot date. Data Quality shows latest-run evidence rather than a combined monthly DQ report. Run History showed both runs during verification; the disposable database was reset afterward. The dashboard has no dedicated calendar-month selector, Last 30/60 Days presets, or universal month-over-month control. Deleting a source CSV does not delete records already loaded into PostgreSQL.
 
-### Historical PostgreSQL operator setup (rollback reference only)
+### Historical PostgreSQL operator setup (archived procedure; not current setup)
+
+The following commands describe the old M10 demo environment and are retained as
+history. They are not a current executable rollback guide: under today's SQLite
+default, setting `DATABASE_URL` alone does not choose PostgreSQL. Any legacy
+execution requires a separately reviewed backend/configuration and data-recovery
+plan. Do not run this procedure as normal setup or documentation verification.
 
 1. Close unnecessary applications and check Task Manager. Aim for at least **2 GiB available RAM** before starting; if below **1.5 GiB**, stop. Use only a disposable local PostgreSQL 18 cluster on `127.0.0.1:55432`, database `demo_m10_c2`, with a separate data directory under `.tmp/m10_c2/pgdata`. The previous M10-C2 cluster was removed after verification. Never use the primary database on port 5432.
 2. If the demo data directory does not exist, initialize a new cluster with local password authentication, start it bound to loopback on port 55432, and create the empty `demo_m10_c2` database. Verify `current_database()`, `inet_server_port()`, and `current_setting('data_directory')` before migration or ingestion. Do not initialize over an existing cluster or a database containing unrelated records. For this laptop's PostgreSQL installation, the commands below prompt for a password without recording one in the guide:
@@ -192,8 +354,8 @@ Before deleting anything, stop the watcher and verify the isolated database name
 
 ```text
 src/supply_chain_analytics/  application package
-tests/                       unit and PostgreSQL integration tests
-scripts/                     synthetic dataset generator
+tests/                       SQLite/storage, offline unit/consumer and legacy PostgreSQL tests
+scripts/                     synthetic dataset generator and local desktop launcher
 data/inbox/                  monitored input
 data/archive/                immutable accepted raw files
 data/rejected/               rejected files and reason sidecars

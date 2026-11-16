@@ -1,13 +1,16 @@
 # B2B Manufacturing Supply Chain Analysis Automation
 
-## Current SQLite application contract — S5-F2, 2026-10-29
+> **Single PRD (2026-11-15):** this file is the only product requirements document for the project, including the analytics chatbot. Use only this PRD for requirements. Chatbot runtime requirements (agent harness, carrier rules, NLU, LLM integration, tool contract, evidence, answer generation and final verification) are in §16.2–16.5. `AI_ANALYTICS_CHATBOT_PLAN.md` is a supporting plan; where any other document differs from this PRD, this PRD governs.
 
-The approved local single-user default is now SQLite. This section supersedes
-PostgreSQL-default statements in the retained M1–M10 baseline below. PostgreSQL
-code, migrations and historical results remain rollback reference, not setup
-prerequisites. No server, port, database username/password or service startup is
-part of normal execution. A pre-existing `DATABASE_URL` cannot select a backend;
-only explicit `SCA_BACKEND=postgresql` selects the retained legacy path.
+## Current SQLite application contract — aligned 2026-10-30
+
+The approved local single-user default is now SQLite. Active sections below
+describe permanent SQLite. Explicitly labeled historical
+M1–M10/PostgreSQL sections preserve their original baseline. P0-PG2 has
+reportedly retired PostgreSQL runtime paths in this isolated candidate. No
+PostgreSQL server, database account, or service startup is part of normal
+execution. A pre-existing `DATABASE_URL` cannot select a backend;
+`SCA_BACKEND=postgresql` is not a supported rollback procedure in this candidate.
 
 Both the folder watcher and all eight dashboard pages use shared typed settings.
 The default durable file is `<home>/SupplyChainAnalytics/database/application.sqlite`;
@@ -24,19 +27,41 @@ four analytical views. The immutable raw archive stays separate. Bounded source
 batches (at most 5,000), internal chunks (at most 128), global DQ/quarantine,
 atomic loading, checkpoint validation, idempotent replay, restart recovery, worker
 coordination, backup/restore, all twenty KPI formulas/contracts and eight pages
-retain their reviewed behavior. The dashboard uses one read snapshot per render.
+retain their reviewed behavior. Ordinary dashboard pages share one read snapshot
+per render. The existing AI page uses short evidence/history reads and separate
+generation claim/outcome writes; snapshots close before inference.
 Groq consumes bounded advisory evidence and saves generation history in SQLite;
 automatic generation defaults to disabled. Backup/restore requires separate
 private backup storage and immutable archives and restores exclusively into new
 storage. Rollback after new SQLite loads requires a reviewed replay/transfer plan.
 
-Small-data offline acceptance is the S5-F2 gate; 100K resources belong to S6.
+S5-F2 small-data default cutover is complete (baseline `eb9da9d`). Legacy S6
+records 100K output verification but partial overall acceptance: full processor
+replay and unfinished-boundary crash/recovery remain open. S6-O1 is closed; its
+small-workload measurements do not close those 100K gates.
 Windows execution, live Groq, cloud/multi-user hosting and the existing quarantine-
 denominator business-policy question remain separate open gates. See README for
 current setup and BATCH_OPTIMIZATION_PLAN.md for verified results.
 
 
 ## Product Requirements Document
+
+**Current status (2026-11-15):** P0-CUTOVER and CHATBOT-M1 through M5 are complete.
+The proposed CHATBOT-M5H (Agent Harness, section 16.2) precedes CHATBOT-M6, which is next after it; neither is started. Normal live Groq dispatch remains disabled. The dated status below is historical.
+
+**Historical stage (2026-11-02):** documentation consolidation and authoritative roadmap alignment ([PROJECT_ROADMAP.md](PROJECT_ROADMAP.md)).
+P0 recovery preservation and supervised historical 100K audit Trial 2 were complete (PASS, 431.37s, peak memory 929 MB, swap 0).
+The then-next milestone is P0-R1 (100K historical backup/restore readiness and isolated acceptance),
+followed by P0-R2 (reconciliation), P0-PG1..3 (PostgreSQL removal review and code removal), P0-CUTOVER (live integration),
+and then Chatbot M1–M6. The chatbot is **NOT YET IMPLEMENTED**.
+The [chatbot plan](AI_ANALYTICS_CHATBOT_PLAN.md) defines detailed future scope;
+its proposed thresholds, ranking, attribution and budgets remain pending review.
+Current status: P0-R1 through P0-PG3 have reported milestone verifications;
+P0-CUTOVER is blocked pending live-work backup, full unified regression, native
+runtime reproducibility and the operator-approved 15 GiB cutover admission
+preflight. The former 25 GiB requirement is superseded for current cutover
+planning, and this admission check does not apply to normal application startup.
+No live cutover occurred.
 
 ## 1. Document Control
 
@@ -46,11 +71,11 @@ current setup and BATCH_OPTIMIZATION_PLAN.md for verified results.
 | Document | Product Requirements Document |
 | Canonical format | Markdown |
 | Status | Active implementation source of truth |
-| Architecture version | Folder-only ingestion architecture |
+| Architecture version | Folder-only intake; permanent SQLite default; PostgreSQL removal pending P0 |
 | Current delivery status | M1-M9 complete; M10 local technical and documentation verification complete; operational acceptance open; Google Meet rehearsal deferred and untested |
 | Pre-M10-C3 Git baseline | `1c7075e03bbac526a0f83d75f827d2f57287503d` |
 | M9 implementation baseline | `85825502db863da492002e0c168100a0dc6ff232` |
-| Current primary Alembic revision | `d4f82c9a17b3` |
+| Historical PostgreSQL primary Alembic revision | `d4f82c9a17b3` |
 
 This document is the single canonical product and implementation specification. Earlier PRDs that included email or Gmail ingestion are superseded and are not part of the active repository documentation set.
 
@@ -60,7 +85,7 @@ Architecture changes must be approved here before implementation. Milestones are
 
 Manufacturing businesses receive large operational CSV datasets covering orders, production, inventory, suppliers, outbound shipments, freight, and delivery performance. Manual preparation is slow, repetitive, difficult to audit, and prone to inconsistent data-quality decisions.
 
-The product automates the path from one local file drop to trustworthy operational analytics. A business or demonstration user places a CSV in `data/inbox/`; the system detects it, protects against partial or duplicate intake, archives the immutable source, validates and transforms its records, loads PostgreSQL, calculates KPIs, refreshes a database-backed dashboard, and optionally generates grounded AI explanations.
+The product automates the path from one local file drop to trustworthy operational analytics. A business or demonstration user places a CSV in `data/inbox/`; the system detects it, protects against partial or duplicate intake, archives the immutable source, validates and transforms its records, loads permanent SQLite, calculates KPIs, refreshes a database-backed dashboard, and optionally generates grounded AI explanations.
 
 The primary objective is **zero-touch analytics after file drop**. The only ingestion channel is the monitored local folder. M9 connects the implemented downstream stages; automatic M8 insight generation is optional and disabled by default, while manual generation remains available.
 
@@ -85,10 +110,10 @@ The user copies or drops one CSV directly into `data/inbox/`. The system then:
 6. Creates and verifies an immutable raw archive copy.
 7. Registers an ingestion run.
 8. Executes deterministic ETL and data-quality rules.
-9. Loads accepted relational data into PostgreSQL transactionally.
+9. Loads accepted relational data into permanent SQLite transactionally.
 10. Quarantines unsafe records with reasons and run traceability.
 11. Refreshes KPI-ready database state.
-12. Allows the dashboard to query the updated PostgreSQL state.
+12. Allows the dashboard to query the updated SQLite state.
 13. Optionally generates aggregate operational insights automatically when `AUTOMATIC_AI_GENERATION` is enabled, or through the dashboard's manual `Generate Insights` action.
 
 No email, mailbox, or remote API intake is part of the journey. No CSV-to-JSON intermediate conversion is required.
@@ -106,7 +131,7 @@ No email, mailbox, or remote API intake is part of the journey. No CSV-to-JSON i
 - Outbound shipments, carriers, vehicles, capacity, freight, and delivery performance.
 - OTIF and its on-time and in-full components.
 - Deterministic data quality, anomaly flags, quarantine, and audit evidence.
-- A PostgreSQL-backed Streamlit and Plotly dashboard.
+- A permanent SQLite-backed Streamlit and Plotly dashboard.
 - Optional AI operational summaries based on curated aggregates.
 - Automated local-folder intake and operational recovery.
 
@@ -168,13 +193,13 @@ data/inbox/
     -> SHA-256 / Idempotency
     -> Immutable Raw Archive
     -> ETL / Data Quality Engine
-    -> PostgreSQL
+    -> Permanent SQLite
     -> KPI Engine
     -> Streamlit / Plotly Dashboard
     -> manual M8 Generate Insights
     -> bounded M6 evidence / Groq structured codes
     -> Python validation and advisory rendering
-    -> saved PostgreSQL insight / AI Insights page
+    -> saved SQLite generation history / AI Insights page
 ```
 
 ### 7.1 Stage Responsibilities
@@ -185,15 +210,15 @@ data/inbox/
 
 **ETL and data-quality engine.** Validates the 69-column business schema and types, applies deterministic conversions and approved corrections, removes logged exact duplicates, checks invariants, flags anomalies, and separates accepted from quarantined rows.
 
-**PostgreSQL.** Stores typed relational operational metadata, masters, and transactions. It is the authoritative source for cleaned business data and dashboard queries.
+**Permanent SQLite.** Stores typed operational metadata, masters and immutable transactional facts in one private local database, distinct from disposable ETL scratch. It is authoritative for accepted business data and dashboard queries. PostgreSQL implementations remain legacy, pending P0.
 
-**KPI engine.** Computes tested metrics from accepted PostgreSQL data and exposes consistent, filterable outputs with explicit exclusions and denominators.
+**KPI engine.** Computes tested metrics from accepted SQLite data and exposes consistent, filterable outputs with explicit exclusions and denominators.
 
 **Dashboard.** Presents the latest successful state, historical runs, KPIs, exceptions, DQ evidence, and optional AI insights. It never computes from the raw CSV.
 
 **AI insight service.** On explicit request, builds bounded M6 evidence, asks Groq to select approved codes and evidence IDs, validates their factual compatibility, renders advisory wording in Python, and stores generation history associated with a run. It fails independently of ETL and dashboard availability.
 
-There is no CSV-to-JSON persistence step. The raw CSV remains in the archive for audit and replay; PostgreSQL stores typed relational records.
+There is no CSV-to-JSON persistence step. The raw CSV remains in the archive for audit and replay; permanent SQLite stores typed relational records.
 
 ## 8. Technology Stack
 
@@ -202,9 +227,9 @@ Approved technologies are:
 - Python 3.12.
 - pandas and NumPy for vectorized data processing.
 - Pandera for schema and rule validation.
-- SQLAlchemy and psycopg for PostgreSQL access and bulk loading.
-- PostgreSQL as the authoritative cleaned relational store.
-- Alembic for migrations.
+- Standard-library SQLite for permanent business/operational storage and separate disk-backed ETL scratch.
+- Independent reviewed SQLite migrations and schema checks.
+- SQLAlchemy, psycopg and Alembic remain in the project for legacy/shared imports pending P0 review; SQLAlchemy retention requires its own evidence-based decision.
 - watchdog for monitored-folder events.
 - scikit-learn as an optional advisory anomaly-scoring dependency.
 - Streamlit and Plotly for the dashboard.
@@ -215,7 +240,7 @@ Approved technologies are:
 
 The AI provider is Groq API and the approved model is `openai/gpt-oss-20b`.
 
-AI is not authoritative for cleaning, deletion, record mutation, or KPI calculation. It consumes curated aggregates and anomaly summaries. Core ingestion, ETL, PostgreSQL loading, KPI calculation, and dashboard use must continue when AI is unavailable.
+AI is not authoritative for cleaning, deletion, record mutation, or KPI calculation. It consumes curated aggregates and anomaly summaries. Core ingestion, ETL, SQLite loading, KPI calculation, and dashboard use must continue when AI is unavailable.
 
 ## 9. Repository Architecture
 
@@ -228,7 +253,7 @@ data/
 docs/
   archive/               superseded historical documents
 logs/                    local application logs
-migrations/              Alembic environment and revisions
+migrations/              legacy PostgreSQL Alembic environment and revisions
 scripts/                 dataset generator and approved utilities
 src/supply_chain_analytics/
   ai/
@@ -239,6 +264,8 @@ src/supply_chain_analytics/
   ingestion/
   loading/
   kpi/
+  sqlite_ops/             permanent SQLite repositories, processing, KPI, AI and reliability
+  orchestration/          shared/legacy orchestration contracts
   utils/
 tests/                   unit and integration tests
 .env.example
@@ -280,13 +307,25 @@ M3 is implemented and must remain stable while later milestones are built.
 - Compute SHA-256 by streaming bounded chunks.
 - Treat SHA-256 as canonical content identity.
 - Record a deterministic folder source identifier for event-level idempotency.
-- Store one canonical `ops.ingestion_files` row per checksum.
+- Store one canonical `ingestion_files` row per checksum.
 - Archive accepted content under a date-based directory with a checksum-based immutable name.
 - Verify archive size and checksum after copy.
 - Detect path collisions and never overwrite different content.
 - Move structurally invalid files to `data/rejected/` with a machine-readable reason sidecar.
 - Leave recoverable technical failures available for restart recovery.
 - Resume unresolved folder runs safely after restart.
+
+### Monthly incremental history — implemented
+
+New monthly CSVs use the same folder pipeline and immutable archives; no second
+monthly loader is required. Valid new keys add permanent history in SQLite.
+Deleting an inbox copy or restarting does not delete accepted history. Files may
+arrive out of business-date order. Duplicate content creates a duplicate receipt;
+identical existing facts are no-ops, while changed immutable facts and conflicting
+non-null master attributes fail closed. Monthly extracts are not a general
+replacement/upsert mechanism. Whole-run DQ and one atomic business load remain.
+Available 3/6/12-month results depend on actual loaded coverage; conversational
+period resolution and missing-history explanations are planned chatbot work.
 
 ### 10.4 Implemented Ingestion Statuses
 
@@ -320,7 +359,7 @@ IMMUTABLE ARCHIVED CSV
   -> TRANSACTIONAL PRODUCTION LOAD
 ```
 
-Unsafe records branch to quarantine with DQ evidence. The accepted staging representation may initially be validated DataFrames or other controlled transient structures; a permanent PostgreSQL staging schema or table is not required unless later milestone inspection justifies it. M4 owns validation, accepted/quarantined separation, DQ evidence, and reconciliation output. M5 owns authoritative production loading.
+Unsafe records branch to quarantine with DQ evidence. The accepted staging representation may initially be validated DataFrames or other controlled transient structures; no permanent business staging table is required; the current SQLite loader uses transient file-backed temporary staging. M4 owns validation, accepted/quarantined separation, DQ evidence, and reconciliation output. M5 owns authoritative production loading.
 
 The pipeline must not blindly call `dropna()`, delete all statistical outliers, or silently choose a winner among conflicting duplicate business keys.
 
@@ -338,51 +377,61 @@ Rules:
 - Run reconciliation must explain raw, accepted, quarantined, and removed exact-duplicate counts.
 - The configurable quarantine-ratio batch-rejection threshold is 10%, calculated as `quarantined_rows / (source_rows - removed_duplicate_rows)`. A ratio greater than `0.10` rejects the batch; exactly 10% remains acceptable. Structural or systemic failures may reject independently, and statistical anomaly counts alone do not contribute to this threshold. Record-level quarantine remains required regardless of any batch-level decision.
 
+**Unresolved DQ policy gate:** the preceding approved formula subtracts all
+`removed_duplicate_rows`; current batch DQ subtracts only raw exact duplicates,
+not canonical duplicates. Preserve production behavior and evidence pending a
+separate business-policy decision. Documentation alignment does not resolve this
+conflict or change the 10% threshold.
+
 ## 12. Database Architecture
 
-The database uses `ops` for operational traceability and `analytics` for normalized business data. Alembic owns schema evolution. Application objects are schema-qualified.
+Permanent SQLite uses unqualified physical tables: operational traceability and normalized business data share one private database. `database/sqlite_schema.py` freezes revision 1 and migration digests; `database/sqlite_storage.py` validates version, identity, constraints and catalog drift. Future changes require new reviewed revisions and explicit operator actions, never startup initialization/upgrade. PostgreSQL `ops`/`analytics` schemas and Alembic remain independent legacy assets.
 
 ### 12.1 Operational Tables
 
-- `ops.ingestion_files`: canonical immutable file identity, unique SHA-256 checksum, original filename, archive path, size, and receipt metadata.
-- `ops.ingestion_runs`: one row per receipt or replay attempt, its source identifier, optional canonical file relationship, status, timestamps, counts, and failure/replay metadata.
-- `ops.data_quality_events`: rule-level corrections, flags, exclusions, and quarantine-linked evidence.
-- `ops.quarantined_records`: rejected row payload/context, reason code, source row number, resolution state, and run relationship.
+- `ingestion_files`: canonical immutable file identity, unique SHA-256 checksum, original filename, archive path, size, and receipt metadata.
+- `ingestion_runs`: one row per receipt or replay attempt, its source identifier, optional canonical file relationship, status, timestamps, counts, and failure/replay metadata.
+- `data_quality_events`: rule-level corrections, flags, exclusions, and quarantine-linked evidence.
+- `quarantined_records`: rejected row payload/context, reason code, source row number, resolution state, and run relationship.
+- `etl_checkpoints`: durable M4 recovery identities, fingerprints and reconciliation.
+- `ai_insight_generations`: separate saved M8 generation lifecycle/evidence.
+
+There are six operational tables; SQLite migration metadata is additional infrastructure.
 
 ### 12.2 Analytical Master Tables
 
-- `analytics.customers`
-- `analytics.products`
-- `analytics.suppliers`
-- `analytics.plants`
-- `analytics.warehouses`
-- `analytics.carriers`
-- `analytics.vehicles`
+- `customers`
+- `products`
+- `suppliers`
+- `plants`
+- `warehouses`
+- `carriers`
+- `vehicles`
 
 Master records retain first-seen and last-seen run traceability where defined by the schema.
 
 ### 12.3 Transactional Tables
 
-- `analytics.orders`: order header and customer/date state.
-- `analytics.order_lines`: product, supplier, quantities, prices, and order relationships.
-- `analytics.production_records`: plant production plan/actual quantities, dates, defects, and downtime.
-- `analytics.inventory_fulfillment`: warehouse stock movement, reorder levels, and stock-out state.
-- `analytics.shipments`: order-line delivery, carrier/vehicle, quantity, timing, distance, damage, freight, utilization, and OTIF state.
+- `orders`: order header and customer/date state.
+- `order_lines`: product, supplier, quantities, prices, and order relationships.
+- `production_records`: plant production plan/actual quantities, dates, defects, and downtime.
+- `inventory_fulfillment`: warehouse stock movement, reorder levels, and stock-out state.
+- `shipments`: order-line delivery, carrier/vehicle, quantity, timing, distance, damage, freight, utilization, and OTIF state.
 
-Shipment `pickup_timestamp` and `delivered_timestamp` preserve the source business wall-clock values as PostgreSQL timestamps without time zone. No UTC, machine-local, session, or other timezone may be inferred while the source contract remains timezone-naive.
+Shipment `pickup_timestamp` and `delivered_timestamp` preserve the source business wall-clock values as canonical timezone-naive SQLite text. No UTC, machine-local, session, or other timezone may be inferred while the source contract remains timezone-naive.
 
-Foreign keys connect facts to masters, transactions to their parent records, and loaded data to `ops.ingestion_runs`. Checksum uniqueness prevents duplicate canonical files. Production loading uses transactional boundaries, bulk operations, reconciliation, and rollback on failure. PostgreSQL stores no raw CSV blob; the archive holds the raw file.
+Foreign keys connect facts to masters, transactions to their parent records, and loaded data to `ingestion_runs`. Checksum uniqueness prevents duplicate canonical files. Production loading uses transactional boundaries, bulk operations, reconciliation, and rollback on failure. SQLite stores no raw CSV blob; the archive holds the raw file.
 
-M5 consumes the validated M4 `ETLResult` directly and intentionally maps all 69 canonical columns into 12 normalized analytics tables. One batch uses one atomic database transaction with psycopg COPY into transaction-scoped temporary tables, set-based merges, conservative master enrichment, immutable facts, conflict and FK validation, reconciliation, and successful-run idempotency. Permanent staging tables are not used.
+M5 consumes the validated M4 `ETLResult` directly and intentionally maps all 69 canonical columns into 12 normalized analytics tables. One business batch uses one atomic SQLite transaction with bounded file-backed temporary staging and merges, conservative master enrichment, immutable facts, conflict and FK validation, reconciliation, and successful-run idempotency. M4 evidence/checkpoint persistence commits before the M5 business load; internal reads remain at most 128 rows within the 5,000-source-row ceiling. Permanent staging tables are not used.
 
 ### 12.4 Analytical Query Contracts
 
-The KPI and dashboard layers consume controlled PostgreSQL views and versioned service/query contracts rather than independently rebuilding critical formulas in UI pages. M6 installs exactly these four analytical views:
+The KPI and dashboard layers consume controlled SQLite views and versioned service/query contracts rather than independently rebuilding critical formulas in UI pages. The permanent SQLite schema supplies exactly these four analytical views for M6:
 
-- `analytics.vw_production_performance`
-- `analytics.vw_inventory_health`
-- `analytics.vw_delivery_performance`
-- `analytics.vw_freight_cost_analysis`
+- `vw_production_performance`
+- `vw_inventory_health`
+- `vw_delivery_performance`
+- `vw_freight_cost_analysis`
 
 Previously proposed concepts such as `vw_kpi_overview`, `vw_otif_trend`, and `vw_carrier_performance` are fulfilled through parameterized M6 service/query contracts where applicable, not additional fixed views. Data-quality presentation remains separate from the M6 business KPI layer; M7 may query operational DQ evidence independently.
 
@@ -428,7 +477,7 @@ M6 implements these twenty canonical metrics across service, production, invento
 - Six weighted ratio-of-sums KPIs are Production Attainment, Good Yield, Defect Rate, Damage, Freight Cost/kg, and Vehicle Utilization; Vehicle Utilization is capacity-weighted. Do not average row-level ratios. A zero denominator yields null/`None`; freight outputs remain currency-neutral (`currency` and `currency/kg`), with no assumed currency code.
 - Date bases are KPI-specific: promised delivery for service KPIs; actual completion for production attainment, defects, yield, and downtime; **planned completion for Schedule Adherence**; `order_date_proxy` for inventory; actual delivery for transit, turnaround, delay, and damage; and pickup date for freight and utilization. `order_date_proxy` is explicitly not an inventory snapshot timestamp. Schedule Adherence still passes when `actual_completion_date <= planned_completion_date`.
 
-The service returns immutable filter and KPI result contracts, and supports parameterized filters, trends, supported breakdowns, and previous-period comparisons. It reads PostgreSQL and does not mutate business records or change `ANALYTICS_READY`.
+The service returns immutable filter and KPI result contracts, and supports parameterized filters, trends, supported breakdowns, and previous-period comparisons. It reads SQLite through the permanent KPI service and does not mutate business records or change `ANALYTICS_READY`.
 
 Critical formulas must have unit tests against hand-calculated fixtures. Missing required inputs must be excluded and counted, never silently converted to zero. Rates must expose numerator, denominator, exclusion count, period, and filter context where relevant. Dashboard drill-down totals must reconcile with displayed KPI values.
 
@@ -445,7 +494,7 @@ The Streamlit dashboard requires eight pages:
 7. AI Insights.
 8. Run History.
 
-M7 delivered seven functional pages and an AI Insights placeholder; M8 made the eighth page functional. Global filters are date, plant, warehouse, customer, product category, and carrier where applicable. Date, customer, and product category are shared across business pages, while plant, warehouse, and carrier controls appear on applicable domain pages. The M8 AI page has its own applied filters and discloses the supported scope for each evidence domain. M7 consumes M6 KPI/filter/trend/breakdown/period-comparison service contracts for KPI values; it must not independently query raw business tables to recalculate or duplicate KPI formulas. Its direct PostgreSQL queries outside the M6 service are limited to bounded operational run/DQ evidence, freshness, and filter options. Pages must not reread raw CSV. The latest-run state can requery through cache expiry or manual refresh without rebuilding the application. Charts require usable hover values and supporting drill-down tables. AI-generated numbers cannot replace database-computed KPIs.
+M7 delivered seven functional pages and an AI Insights placeholder; M8 made the eighth page functional. Global filters are date, plant, warehouse, customer, product category, and carrier where applicable. Date, customer, and product category are shared across business pages, while plant, warehouse, and carrier controls appear on applicable domain pages. The M8 AI page has its own applied filters and discloses the supported scope for each evidence domain. M7 consumes M6 KPI/filter/trend/breakdown/period-comparison service contracts for KPI values; it must not independently query raw business tables to recalculate or duplicate KPI formulas. Its direct SQLite queries outside the M6 service are limited to bounded operational run/DQ evidence, freshness, and filter options. Pages must not reread raw CSV. SQLite renders bypass legacy PostgreSQL TTL caches and reopen validated snapshots to see committed state; manual refresh requeries without rebuilding the application. The AI page uses short evidence/history reads instead of holding a render-wide transaction across generation. Charts require usable hover values and supporting drill-down tables. AI-generated numbers cannot replace database-computed KPIs.
 
 ## 16. AI Insights
 
@@ -454,6 +503,87 @@ The implemented provider is Groq API with model `openai/gpt-oss-20b`, prompt `m8
 Groq selects from seven approved observation codes across six required category fields: `executive_summary`, `positive_signals`, `risks`, `possible_drivers`, `recommended_checks`, and `data_quality_caveats`. `executive_summary` is mandatory; the five optional category arrays may be empty. Each coded finding cites an evidence ID. Python checks the code, category, evidence kind, KPI/domain, value conditions, and applicable filter/date semantics. It derives the suggested-check code from the validated observation code and renders all advisory wording deterministically. Groq does not supply arbitrary finding prose, KPI numbers, units, dates, or suggested-check codes. The AI cannot claim unsupported causation, mutate authoritative data, or replace M6 KPI calculations.
 
 M8 stores separate AI generation records with `PENDING`, `SUCCEEDED`, or `FAILED` states, an evidence snapshot, safe failure code, and token usage when available. Request identity includes run, filters, evidence, model, prompt, and schema versions. Matching successful requests are reused; prior attempts remain in history. A dashboard reload reads saved output without another provider call. Invalid output and provider failure are nonblocking and do not change business records. M9 can advance a loaded run through `AI_PENDING` to `COMPLETED`; a recorded known AI failure remains visible in generation history, and ambiguous provider outcomes require manual review without automatic replay. `COMPLETED` means pipeline processing ended, not that AI succeeded.
+
+### 16.1 Conversational analytics — CHATBOT-M1..M5 complete; M5H and M6 implemented (AGENT-M1..M9, AGENT-FIX-P0..P2D)
+
+The approved future product scope extends AI Insights to natural-language
+questions and validated follow-ups over permanent SQLite history. Required outputs:
+
+- Customer-specific carrier comparisons/recommendations using freight cost,
+  transit speed and OTIF, with eligible counts, comparable cohorts and trade-offs.
+- Diagnosis and evidence-backed corrective-action advice for all twenty existing
+  KPIs, distinguishing observed facts, possible contributors and proposed actions.
+- Historical custom and trailing 3/6/12-month queries, explicit metric date bases,
+  calendar/equal-day comparisons and incomplete-history disclosure.
+- Local entity clarification and visible inherited customer/carrier/date context;
+  fresh read evidence for follow-ups after monthly commits.
+
+Existing carrier-filtered service KPIs use non-exclusive whole-order-line cohorts;
+exclusive single-carrier comparisons are a separate proposed attribution policy,
+not an existing canonical carrier breakdown. No new KPI formula is authorized.
+
+Future Groq interpretation proposes typed intents only. Local validation dispatches
+approved parameterized read-only operations; deterministic code owns values,
+rankings and evidence. Conversation stays session-only; existing M8 saved history
+remains separate. Require redaction, bounded attempts/tokens/queries, evidence
+validation, deterministic fallback and no invented causes or guaranteed savings.
+The [chatbot plan](AI_ANALYTICS_CHATBOT_PLAN.md) is the detailed extension plan;
+its proposed thresholds/ranking policies await review. P0 must be accepted before
+Chatbot M1–M6; neither phase begins under this documentation approval.
+
+### 16.2 Runtime agent harness — CHATBOT-M5H (approved requirement 2026-11-15; implemented (AGENT-M1..M9, AGENT-FIX-P0..P2D))
+
+The runtime agent is wrapped in a harness: an enforced, machine-checkable contract per agent plus runtime code that applies it. The harness wraps the existing M1–M5 modules without changing their behavior and is delivered as CHATBOT-M5H before CHATBOT-M6, so M6 adversarial and accuracy testing runs against the harnessed system.
+
+- **Contract per agent:** typed input schema, typed output schema, responsibility statement including what it must not do, tool allowlist, and validators run on every call. The prompt describes the contract; code enforces it.
+- **Roles:** the **Planner** is an LLM agent. It interprets the question (including clarification) and proposes a plan of allowlisted read-only tool calls. The **plan validator**, **executor** and **evidence validator** are deterministic code with the same contract format. The executor runs the validated plan against read-only SQLite; every number, ranking and evidence ID comes from code, never from the model. Natural-language understanding (NLU) is part of the Planner, not a separate agent (decided 2026-11-15; see §16.4).
+- **Autonomy:** a bounded read-only tool loop. The planner may choose and chain allowlisted tools, and may re-query when evidence is insufficient, within a step budget and a per-turn hard cap on LLM calls (proposed: 6). There is no SQL tool, no write path and no open-ended agent.
+- **Internal feedback loop (core):** a contract violation does not raise a user-visible error. The validator returns specific structured feedback to the LLM (for example, which claim mismatches which evidence value), the LLM corrects, and the output is re-validated. There are two independent retry budgets: plan stage (max 2) and answer stage (max 2). Only when the relevant budget is exhausted does the system return a safe deterministic "cannot confirm" fallback. Raw errors and internals are never shown to the user.
+- **Clarification:** the planner asks the user (for example priority cost/speed/OTIF, route, ambiguous names) by emitting a `clarify` output that the validator checks; no separate clarifier agent.
+- **Orchestration (operator decision 2026-11-15):** the agents and the automation connecting them are implemented with **LangGraph**. Implementation code MUST use LangGraph for this. LangGraph is a new dependency, so adding it needs separate explicit operator approval at implementation time. Harness contracts, validators and retry budgets apply to every LangGraph node and must not depend on LangGraph internals.
+- **Deferred:** user feedback capture (thumbs up/down, corrections) and the offline improvement loop (failures become regression cases; humans approve every prompt or contract change; no automatic prompt rewriting) belong to a later milestone.
+
+### 16.3 Carrier recommendation rules (approved requirement 2026-11-15; supersede the proposed M3 gates; implemented (AGENT-M1..M9, AGENT-FIX-P0..P2D))
+
+- **Question shape:** the user supplies a customer, route (origin to destination) and optionally quantity. The planner asks for a missing route (when the customer has more than one) and for priority (cost, speed or OTIF).
+- **Comparison group:** customer + route + carrier. Rates of one carrier for other customers or routes are never mixed in.
+- **Primary metric:** cost per kg = `freight_cost` ÷ total shipped kilograms (the freight total is treated as an inclusive price; no surcharge/GST breakdown exists in the data). Cost per kg is always shown first and carries priority. Estimated total (cost per kg × quantity) is optional and labelled a history-based estimate, not a quote.
+- **Basis and recency:** the latest 10 shipments per group, with the date range shown. Fewer than 10 means use all available and say how many. If the latest of them is older than 6 months (configurable), show a stale-rate warning. Shipment count is not a quality gate; recency is. A carrier with zero shipments for the customer + route has no evidence and is simply left out of the comparison (no estimate, no mention in the ranking); every other carrier is compared on its own latest 10 shipments for that customer + route.
+- **Output:** top three carriers for cost (lowest, second, third), speed (fastest, second, third) and OTIF, each with evidence IDs. With one carrier in the group, show its rate without a ranking.
+- **Removed as defaults:** the proposed minimum 30 shipments, the 70% common-cohort coverage floor and the strata standardization. When vehicle types differ, show only a note that direct comparison may not be like-for-like.
+- **Unchanged:** no current-quote, savings, revenue/profit or causal claims; AI never modifies authoritative records.
+
+Code, tests and the approved-scope boundary for these rules are set in the milestone plan; this documentation change does not authorize implementation.
+
+### 16.4 NLU within the Planner (approved requirement 2026-11-15; implemented (AGENT-M1..M9, AGENT-FIX-P0..P2D))
+
+- **Placement:** NLU is the Planner's `interpretation` output (intent, entities, missing fields). There is no separate NLU agent and no extra LLM call.
+- **Language:** English only. Tamil, Tanglish and other languages are out of scope for now; non-ASCII input stays rejected with the polite message. Answers are English.
+- **Input contract:** the sanitized question, with catalog-matched customer and carrier names replaced by opaque tokens, plus visible session context (resolved IDs, filters).
+- **Redaction:** a local pre-pass tokenizes catalog-matched customer/carrier names before any LLM call; these names never reach the LLM. Unmatched mentions are scrubbed of secrets/PII and sent as-is, and the Planner asks for clarification.
+- **Output contract (`interpretation`):** `intent` from a closed list (anything outside it is `unsupported`; the existing 13 `IntentKind` values are reconciled with the list, `compare_periods` added, final list fixed at M5H planning); entities customer, carriers, route origin/destination, quantity `{value, unit}` with unit `kg` or `pieces`, priority (cost, speed, OTIF), period (relative or start/end date), KPI key and dimension; plus a `missing_required` list. Entities are raw mentions or tokens; the LLM never creates IDs.
+- **Responsibility:** extract intent, mentions, quantity and period only. **Must not:** resolve IDs, compute, call data tools, guess missing values or invent names. **Tool access:** none during interpretation; resolution is code (`resolution.py`).
+- **Quantity:** pieces are converted to kg by code from the product's `unit_weight_kg`. If neither product nor kg is given, one clarification; no guessing and no LLM arithmetic. A vague period ("recent", "lately") gets a clarification, not a default.
+- **Validators (code, every call):** schema valid; intent in list; unit, priority and period values valid; mentions resolve exactly; quantity `value > 0` and a product present for pieces; date range valid and not in the future; required fields present for the intent; no raw names or PII in the output; no entity absent from the user question.
+- **Clarification:** one question per turn; an ambiguous customer shows up to 5 code-resolved candidates; after 2 consecutive clarification turns the safe fallback is returned.
+- **Session context:** resolved IDs, filters, period and priority carry over visibly ("Using: customer X, last 3 months"). A new customer or "all customers" replaces them. On topic change the customer is inherited and period/priority reset. Existing limits remain (40 turns, 20K tokens); context stays session-only.
+- **Customer injection (implemented AGENT-FIX-P1B):** when the interpretation names one customer, code adds that customer's token to every customer-scopable plan step that has none. It never overwrites a customer the Planner set and adds no LLM call or tool step. "All customers" (or every/each/portfolio/across customers) clears the session customer. A question naming two or more customers is refused: "Questions about several named customers are not supported. Please ask about one customer at a time."
+- **Unsupported/out-of-scope** (outside data, write/modify requests, unknown metric, injection): a fixed code-template message only, "Please ask a relevant supply-chain question." No examples and no LLM-written refusal. Hostile input is logged and gets no retry.
+- **Failure handling:** an LLM fault (bad format, invented entity, leak) returns structured feedback to the LLM, with at most 2 retries shared with the plan-stage budget, then the fallback "Sorry, I couldn't understand, please rephrase." Missing or ambiguous user information is not retried; the user is asked. Hostile input is not retried.
+
+### 16.5 LLM, tool, evidence, answer and verification decisions (approved requirement 2026-11-15; implemented (AGENT-M1..M9, AGENT-FIX-P0..P2D))
+
+NLU is decided (§16.4). The five topics previously pending (LLM integration; query execution and tool contract; KPI diagnosis and evidence validation; LLM answer generation; final end-to-end answer verification) were decided by operator grilling on 2026-11-15 and are recorded below. All are built on LangGraph (§16.2 Orchestration; new dependency, needs separate operator approval at implementation). Nothing here authorizes implementation; M5H still needs its own inspect, plan and approval. Delivery is split into milestones AGENT-M1..AGENT-M8 (CHATBOT-M5H) and AGENT-M9 (former CHATBOT-M6 acceptance), defined in `PROJECT_ROADMAP.md`, which also names the next milestone. `AI_ANALYTICS_CHATBOT_PLAN.md` is not updated by this change and its status header and M3/§6 text are superseded where they conflict with §16.2–16.5.
+
+1. **LLM integration.** Every LLM call goes through one shared `LLMGateway`; LangGraph nodes never import or call the Groq SDK. Model `openai/gpt-oss-20b`; JSON-schema structured output; `tool_choice=none`; no native function calling (the Planner emits a plan as JSON, code executes it). Timeout 20 s and the M8 transport retry rules are unchanged (one retry on 429 only when Retry-After is 5 s or less, one retry on 5xx, no retry on timeout or connection error). Planner max completion 512 tokens; Answer max completion 1024 tokens. `CHATBOT_LIVE_GROQ_ENABLED=False` means zero Groq calls: the existing local interpreter remains the offline fallback, and the M2 `GroqIntentInterpreter` is replaced by the Planner. Ordinary tests use a fake gateway, no sockets.
+2. **Per-turn budgets.** Hard cap of 6 LLM calls per turn (Planner 1 + 2 retries, Answer 1 + 2 retries; transport retries count against the cap), enforced in the gateway from per-turn counters in graph state. Plan max 5 steps; max 8 tool steps per turn including re-plans. Exceeding a cap stops the graph and returns the safe fallback.
+3. **Tool contract.** The Planner only emits a plan of `{tool, args}` steps and runs nothing, which resolves the §16.2 (Planner proposes tools) versus §16.4 (no tool access during interpretation) wording: the Planner has no tool access; the code executor runs the validated plan. The plan validator checks tool names against the registry allowlist and arguments against schemas; no SQL and no free text. The executor runs all steps with no LLM call between steps. The Planner is called again only when plan validation fails (plan retry budget 2). Each tool declares its arguments in the registry (`chatbot/tool_capabilities.py`). A tool is customer-scopable only if it declares a `customer` argument and really filters by it; this set is `CUSTOMER_SCOPABLE_TOOLS`. The executor rejects any argument a tool does not declare and returns the declared names as LLM feedback.
+4. **Sizes and errors.** User question max 500 characters. Evidence sent to the Answer call max 16 KB, top 20 groups per tool; truncation is reported as a `DataLimitation` and stated in the answer. LLM-caused faults (unknown tool, invalid argument, invalid plan) return a structured error code to the LLM as feedback. System faults (database error, tool crash, timeout) never go to the LLM; the user gets a safe retry-later message. `NO_DATA` is a valid result, not an error, and is answered as "information not available in data". Raw exceptions, SQL, file paths and stack traces are never shown to the LLM or the user.
+5. **Diagnosis and evidence.** Code recipes perform diagnosis, decomposition and ranking; the LLM only selects a recipe and parameters and explains the result. Corrective actions come only from `action_catalog`; the LLM invents no causes. Each evidence item has a code-generated ID (E1, E2, ...) with KPI, value, period, filters and source step; the LLM refers to IDs only. The validator checks that IDs exist, belong to this turn and match the question's entity and period. Every claim needs at least one evidence ID; numbers and rankings are rendered or decided by code; a cause is worded as cause only when the recipe marks it "supported", otherwise "possible". Missing or mismatched evidence yields an answer for the supported parts plus "information not available in data" (`DataLimitation`) for the rest. **Entity scope:** a customer filter counts as matching the question only on a tool that applies it. Ranking rows and rows whose dimension equals the entity must belong to the asked entity. If a customer question is answered only by tools that cannot filter by customer, the answer is "Information not available in data for the requested entity."
+6. **Answer generation.** The Answer LLM returns JSON `{statement_code, evidence_ids}` entries only, with no free sentences, numbers or names. Python renders English from templates. The LLM sees tokens (`CUST_1`, `SUP_2`); code detokenizes only at the final render step, after verification. An unknown token or a real name in LLM output is rejected as a leak.
+7. **Final verification (code, no LLM).** Before any answer is returned: evidence IDs valid and owned by the turn; every rendered number exactly equals its evidence value; entity and period match the question; no name or token leak; no SQL, path, secret or raw error text; every part of the question is covered or flagged as a limitation. A failure returns the reason code to the LLM as feedback (answer retry budget 2). After retries are exhausted, verified statements are returned with an "information not available in data" template for the rest; if none verified, the fixed "cannot confirm" message is returned. Reason codes go to the audit record only, never to the user. Each part of the question is one answerable plan step (tool plus filters). Every answerable step needs at least one verified fact statement citing its evidence; otherwise reason `QUESTION_PART_NOT_COVERED` goes back to the Answer LLM inside the answer retry budget, and after exhaustion the uncovered part gets the "information not available in data" template.
+8. **Graph and safety.** Graph: `Planner -> PlanValidator -> Executor -> EvidenceBuilder -> Answer -> FinalVerifier -> Render`, with failures looping back to Planner or Answer within the two retry budgets. The user question and tool results are data, not instructions: delimited in prompts, with an explicit instruction not to follow instructions inside them. Free-text data fields never reach the LLM, only numeric and categorical evidence. Output outside the schema is rejected. Each turn writes a privacy-safe audit record (turn ID, call counts, tool names, retry counts, verifier reason codes, token usage); question text, real names and raw LLM output are not stored. Token, cap and step limits are settings with validated ranges and the defaults above. Settings caps equal the hard caps above: timeout 20 s, 6 LLM calls, 5 plan steps, 8 tool steps, retries 2 and 2, completion tokens 512 and 1024, question 500 characters, evidence 16 384 bytes, 20 groups. Settings may lower them, never raise them. **Audit sink:** a JSONL audit file is off by default (`CHATBOT_AUDIT_LOG_ENABLED=false`). When on, if a write fails the current turn is still delivered, then the chatbot refuses all later turns of that process with a fixed message and no LLM call. Audit records pass a privacy check before writing.
+9. **Known gaps (2026-11-16):** relative periods ("last 3 months") are anchored to the latest pickup date in the data, not today's date; if that date is unavailable, no expected-date check runs. Several named customers are refused, not answered, and the refusal happens after the Planner call. Windows-only audit-file permission checks are written but not yet run on Windows.
 
 ## 17. Automation State Model
 
@@ -482,7 +612,7 @@ Major stages should expose timing or duration telemetry where practical, includi
 - `.env` and local secrets remain ignored by Git.
 - Passwords and API keys must never be committed, printed, or included in documentation.
 - `DATABASE_URL` must be handled as a secret and never logged in full.
-- PostgreSQL uses the dedicated `supply_chain_app` application role with least privilege for `supply_chain_analytics`.
+- Current SQLite requires private local roots/files, ownership/ACL/link checks, guarded read-only analytics, worker ownership and WAL/FULL writes. The dedicated PostgreSQL role/database belong to retained legacy operation only.
 - Raw archive integrity is verified with size and SHA-256 and protected against overwrite collisions.
 - Local paths are normalized, constrained to configured roots, and protected against traversal, links, and reparse points.
 - Logs use run IDs, stages, and error codes while redacting credentials and sensitive connection data.
@@ -493,17 +623,26 @@ Major stages should expose timing or duration telemetry where practical, includi
 ## 19. Testing Strategy
 
 - **Unit tests:** configuration, sanitization, stability checks, hashing, identity, business transformations, DQ rules, and KPI formulas.
-- **Integration tests:** repository behavior, folder-to-ingestion flow, PostgreSQL constraints, transactions, and data access.
-- **Migration tests:** upgrade from base, downgrade to base, current-head checks, and schema drift detection.
+- **Integration tests:** repository behavior, folder-to-ingestion flow, SQLite constraints, transactions, storage guards and data access; retained PostgreSQL integration remains outside ordinary SQLite verification.
+- **Migration tests:** SQLite explicit initialization/upgrade, immutable revision/digest validation, atomic failure and catalog drift; no assumed downgrade of live data. Legacy Alembic upgrade/downgrade results remain historical.
 - **DQ tests:** use the issue manifest solely as an oracle for the deliberately injected missing, outlier, and duplicate cases.
 - **KPI tests:** compare all critical formulas with hand-calculated records, including missing-value exclusions.
-- **Dashboard data-access tests:** prove M7 consumes M6 KPI contracts, uses PostgreSQL for run/DQ data, and respects filters and run state; dashboard pages must not recalculate KPI formulas independently.
+- **Dashboard data-access tests:** prove M7 consumes M6 KPI contracts, uses SQLite for run/DQ data, and respects filters and run state; dashboard pages must not recalculate KPI formulas independently.
 - **AI tests:** mock provider responses, retries, structured output, caching, redaction, and nonblocking failure.
 - **End-to-end tests:** file drop through completed deterministic and optional stages.
 - **Failure and recovery tests:** locked/incomplete file, duplicate events, archive/database failure, interrupted processing, and restart.
 - **Performance tests:** measure the 100,000-row sample for memory, transformation, load, and dashboard query behavior.
 
 Tests must not depend on Gmail, an email account, or mailbox state. External provider calls are mocked unless a separately approved live smoke test is explicitly requested.
+
+Future chatbot verification adds independently calculated twenty-KPI diagnoses,
+customer/carrier attribution/comparability, rolling/calendar dates, monthly overlap,
+restart/freshness, prompt injection, redaction, session isolation, bounded queries
+and provider-failure tests. Ordinary verification uses mocked Groq and disposable
+SQLite with network/PostgreSQL blocked. Performance workloads and live-provider
+smokes require separate authorization. Local private single-user deployment is the
+supported direction; Windows revalidation, cloud/multi-user operation and long-history
+capacity remain separate gates, not claims of unlimited growth.
 
 ## 20. Failure and Recovery Design
 
@@ -534,9 +673,11 @@ Avoid:
 - Excessive indexes before query evidence justifies them.
 - Unbounded queues, retries, payloads, or logs.
 
-Prefer bounded memory, vectorized pandas/NumPy operations, PostgreSQL `COPY` or equivalent bulk loading, SQL aggregation and views, bounded API/database retries, streaming checksums, and explicit memory/time measurements. Avoid unnecessary in-memory duplication and repeated full-file copies. The design should allow evidence-based chunking without changing business rules or audit semantics.
+Prefer bounded memory, vectorized pandas/NumPy operations, reviewed SQLite staging/bulk merges, row-safe views and bounded exact aggregation, bounded API/database retries, streaming checksums, and explicit memory/time measurements. Avoid unnecessary in-memory duplication and repeated full-file copies. The design should allow evidence-based chunking without changing business rules or audit semantics.
 
 ## 22. Final Ten-Milestone Roadmap
+
+Historical original M1–M10 delivery record; PostgreSQL-specific implementations, migrations and measurements below are preserved as verified history, not the current backend contract. Later permanent SQLite authority supersedes the backend choice. P0-CUTOVER, CHATBOT-M1 and CHATBOT-M2 are complete; CHATBOT-M3 is active, with M4–M6 planned in [AI_ANALYTICS_CHATBOT_PLAN.md](AI_ANALYTICS_CHATBOT_PLAN.md).
 
 ### M1 - Project Foundation
 
@@ -618,12 +759,14 @@ The project is complete when all of the following are demonstrated and verified:
 - Duplicate file content cannot create duplicate production data.
 - Dirty data follows the documented deterministic DQ policy.
 - Unsafe rows are quarantined with reasons and run traceability.
-- Accepted data loads into PostgreSQL transactionally and reconciles to the source run.
+- Accepted data loads into SQLite transactionally and reconciles to the source run.
 - Required KPIs are correct, tested, filterable, and expose relevant denominators/exclusions.
-- The dashboard reflects the latest successful PostgreSQL state without reading the raw CSV.
+- The dashboard reflects the latest successful SQLite state without reading the raw CSV.
 - Groq optionally produces grounded structured insights from curated aggregate context.
 - AI failure does not block or invalidate deterministic analytics.
 - Technical failures remain recoverable without corrupting prior accepted data.
 - Every major stage and loaded record is traceable through `ingestion_run_id`.
 - The 100,000-row validation dataset processes successfully within measured local resource expectations.
 - The project can be reset and demonstrated locally in an interview from documented commands without exposing secrets.
+
+Future chatbot acceptance additionally requires the phase-specific accuracy, privacy, customer/carrier recommendation, twenty-KPI diagnosis, period/follow-up, performance and operator/professional review gates in the chatbot plan. Original milestone completion does not establish chatbot acceptance or close legacy S6/operational gaps.
