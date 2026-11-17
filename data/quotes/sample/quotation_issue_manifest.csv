@@ -1,0 +1,11 @@
+file,row_number,issue_type,reason
+CAR002_quotation_2026-09.xlsx,177,unknown_carrier,carrier_id is not a known carrier
+CAR003_quotation_2026-09.xlsx,177,unknown_customer,customer_id does not exist in shipment data
+CAR005_quotation_2026-09.xlsx,177,zero_rate,rate_per_kg_inr is 0
+CAR010_quotation_2026-09.xlsx,177,negative_rate,rate_per_kg_inr is negative
+CAR002_quotation_2026-09.xlsx,178,negative_extra_charge,extra_charges_per_kg_inr is negative
+CAR003_quotation_2026-09.xlsx,178,future_date,quote_date is far in the future
+CAR005_quotation_2026-09.xlsx,178,invalid_date,quote_date is not a valid date
+CAR010_quotation_2026-09.xlsx,178,blank_origin,origin is blank
+CAR002_quotation_2026-09.xlsx,179,unknown_carrier,carrier_id is not a known carrier
+CAR003_quotation_2026-09.xlsx,179,zero_rate,rate_per_kg_inr is 0
