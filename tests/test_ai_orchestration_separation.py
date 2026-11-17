@@ -112,10 +112,13 @@ def golden_snapshot():
 def test_evidence_bytes_match_pre_extraction_golden():
     # Captured by executing the original assembly against this fixed fixture
     # before extraction; includes domain scopes, trend facts and DQ facts.
+    # FINAL-FIX 2026-11-18: re-pinned after AnalyticsFilters gained origin and
+    # destination (2b0f02e). Removing those two None keys reproduces the old
+    # pins exactly (52f992e3... filter, f0c1a27f... bytes), so nothing else moved.
     snapshot = golden_snapshot()
-    assert snapshot.filter_hash == "52f992e36cf9ab5683312d776d8c0944b1b8391c351742016980d8b189814432"
-    assert snapshot.evidence_hash == "a657855c03adbdf08b49c7d4f24a18484f312d7233768be2a71bb0880b59894e"
-    assert hashlib.sha256(snapshot.canonical_bytes).hexdigest() == "f0c1a27f5943c691436397da5b7d00c692cbccbc4fe5ade660f27bfb6bde1f85"
+    assert snapshot.filter_hash == "b27f68fefde7d6191c283f04e35fb3e086658c149310835296205a4a0ce34cda"
+    assert snapshot.evidence_hash == "ecd256acca7f4f9a7209aa90c484c9625f5468cbc7bf1e92d766f6b61554289a"
+    assert hashlib.sha256(snapshot.canonical_bytes).hexdigest() == "5760be5906fa45326f5ab5c1dcc4297ba846e0c78f94849df85375fd98a207e6"
 
 
 def test_persistence_decodes_both_backend_rows_identically():

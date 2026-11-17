@@ -10,6 +10,8 @@ import importlib.abc
 import importlib.machinery
 import json
 import os
+
+import pytest
 from pathlib import Path
 import socket
 import sqlite3
@@ -153,6 +155,8 @@ def test_offline_driver_guard_covers_absent_and_preloaded_driver(monkeypatch):
             fake.Connection.connect()
 
 def test_fresh_process_component_imports_without_postgresql_or_sqlalchemy():
+    if 'P0_D2_5_PRIVATE_ROOT' not in os.environ:
+        pytest.skip('P0_D2_5_PRIVATE_ROOT is set only by the P0-D2-5 offline runner')
     root = os.environ['P0_D2_5_PRIVATE_ROOT']
     for target in TARGETS:
         result = subprocess.run([sys.executable, '-I', '-B', str(Path(__file__).resolve()),

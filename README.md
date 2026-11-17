@@ -16,7 +16,7 @@ crash/recovery remain open. S6-O1 is closed.
 
 P0-CUTOVER is complete (live cutover advisor PASS; 56 smoke and 12 integration
 tests). CHATBOT-M1 through CHATBOT-M5 are complete (retained advisor PASS across all stages).
-Chatbot status (2026-11-17): P0-CUTOVER, CHATBOT-M1..M5, AGENT-M1..M9 (CHATBOT-M5H + former M6) and AGENT-FIX-P0, P1, P1B, P2A, P2B, P2C, P2D are complete. DASH-M1 (monthly freight spend chart) and QUOTE-M1 (synthetic quotation generator, done before QUOTE-M0 at operator request) are complete (2026-11-17); QUOTE-M0 quotation docs review is complete (2026-11-17). Next milestone is QUOTE-M2 (quotation intake; critical-architect design first), then QUOTE-M3 (PRD §10.5, §16.3; see PROJECT_ROADMAP.md). Normal live Groq dispatch remains disabled. Requirements: PRD §16.2–§16.5. The 15 GiB cutover
+Chatbot status (2026-11-17): P0-CUTOVER, CHATBOT-M1..M5, AGENT-M1..M9 (CHATBOT-M5H + former M6) and AGENT-FIX-P0, P1, P1B, P2A, P2B, P2C, P2D are complete. DASH-M1 (monthly freight spend chart) and QUOTE-M1 (synthetic quotation generator, done before QUOTE-M0 at operator request) are complete (2026-11-17); QUOTE-M0 quotation docs review is complete (2026-11-17). QUOTE-M2 quotation intake (SQLite revision 2) is complete (2026-11-17); QUOTE-M3 (quoted rate in carrier answers) and FINAL-FIX are complete (2026-11-18). No next milestone approved. Normal live Groq dispatch remains disabled. Requirements: PRD §16.2–§16.5. The 15 GiB cutover
 admission policy applies to future cutover operations, not normal startup.
 The Code Improvement Advisor review protocol is active
 in `CODE_IMPROVEMENT_ADVISOR.md`.
@@ -313,6 +313,14 @@ and comparison, not a new 100K result. Further workloads need separate approval.
 Current-head Windows execution, SQLite live-provider behavior, cloud deployment,
 multi-user operation and long-history capacity remain separate gates. The existing quarantine-denominator
 business-policy question remains open; no business formula or DQ rule changed.
+
+## Known limits (accepted 2026-11-18, FINAL-FIX)
+
+- Quote apply runs on the shipment ingestion thread (a slow quote file can delay shipments briefly).
+- A quote run that failed on a damaged archive copy stays FAILED; remove it manually if needed.
+- If the database is busy, a carrier answer can say "no quote on file" for that turn.
+- Windows code paths were not executed on the Linux test laptop.
+- Tests needing `P0_D2_3_PRIVATE_ROOT`, `P0_D2_5_PRIVATE_ROOT` or `SCA_HISTORICAL_SOURCE_ROOT` skip when unset; `tests/sqlite_poc/test_restart_parity.py` needs the retired `psycopg` and is not part of the offline suite.
 
 ## Historical PostgreSQL M10 Performance and Reliability
 

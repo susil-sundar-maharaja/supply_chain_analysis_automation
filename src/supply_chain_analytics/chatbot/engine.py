@@ -63,6 +63,7 @@ from supply_chain_analytics.sqlite_ops.store import SQLiteOperationalStore
 from supply_chain_analytics.sqlite_poc_kpi import SPECS
 from supply_chain_analytics.chatbot.carrier_comparison import compare
 from supply_chain_analytics.chatbot.carrier_recommendation import recommend
+from supply_chain_analytics.quotes.lookup import find_quote
 from supply_chain_analytics.sqlite_poc_schema import decode_scaled_decimal
 
 
@@ -455,6 +456,13 @@ class ReadOnlyAnalyticsEngine:
         )
         if {ref[2] for ref in decision.references} != {m.evidence_id for m in measures}:
             raise AnalyticsContractError("Carrier recommendation evidence did not reconcile")
+        # PRD §16.3 quoted rate: shown next to the actual rate for each ranked carrier; ranking is not affected.
+        ranked = {e.carrier_id for entries in decision.rankings.values() for e in entries}
+        if ranked:
+            with self._read_transaction() as db:
+                decision = replace(decision, quotes={
+                    cid: find_quote(db, cid, customer_id, measures[0].origin, measures[0].destination)
+                    for cid in sorted(ranked)})
 
         general_limitations: list[DataLimitation] = []
         for warning in decision.warnings:

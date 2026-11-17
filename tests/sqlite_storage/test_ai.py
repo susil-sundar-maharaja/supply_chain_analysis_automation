@@ -200,27 +200,21 @@ def test_success_update_rollback(ready,monkeypatch):
     assert history[0].validated_output is None
 
 
-def test_dashboard_generation_and_persistent_history(ready,monkeypatch):
+def test_generation_and_persistent_history(ready,monkeypatch):
+    # The AI Insights page was replaced by the chatbot (bf2c6cd); drive the service.
     store, settings, run = ready
     select_store(monkeypatch,store)
     provider, sdk = fake_provider(response())
-    monkeypatch.setattr('supply_chain_analytics.ai.generation_core.GroqProvider',lambda key:provider)
-    app = AppTest.from_file(str(PAGES_DIR.parent/'app.py'),default_timeout=30).run()
-    app.switch_page('pages/ai_insights.py').run()
-    assert not app.exception and not app.error
-    app.button(key='ai_generate').click().run()
-    assert not app.exception and not app.error
-    assert app.success
+    service = SQLiteAIInsightService(store,provider=provider)
+    assert service.generate(run).outcome == GenerationOutcome.SUCCEEDED
     assert len(sdk.calls) == 1
     history = ai_adapter.read_history(run)
     assert len(history) == 1 and history[0].status == GenerationStatus.SUCCEEDED
     assert ai_adapter.read_generation(history[0].generation_id) == history[0]
-    app.button(key='ai_generate').click().run()
-    assert not app.exception and len(sdk.calls) == 1
-    fresh = AppTest.from_file(str(PAGES_DIR.parent/'app.py'),default_timeout=30).run()
-    fresh.switch_page('pages/ai_insights.py').run()
-    assert not fresh.exception and not fresh.error
-    assert any('Successful' in item.value and 'attempt 1' in item.value for item in fresh.text)
+    assert service.generate(run).outcome == GenerationOutcome.SUCCEEDED
+    assert len(sdk.calls) == 1
+    reopened = SQLiteAIInsightRepository(replace(store)).history(run)
+    assert reopened == history and reopened[0].generation_no == 1
 
 
 def test_evidence_passes_existing_provider_allowlist(ready):
@@ -255,14 +249,10 @@ def test_filter_variant_limit_preserves_history(ready):
     assert len(repo.history(run)) == 5 and not sdk.calls
 
 
-def test_failed_dashboard_history_without_key(ready,monkeypatch):
+def test_failed_history_without_key(ready,monkeypatch):
     store, _, run = ready
     provider, sdk = fake_provider(status_error(401))
     result = SQLiteAIInsightService(store,provider=provider).generate(run)
     select_store(monkeypatch,store)
-    app = AppTest.from_file(str(PAGES_DIR.parent/'app.py'),default_timeout=30).run()
-    app.switch_page('pages/ai_insights.py').run()
-    assert not app.exception and not app.error
     assert result.record in ai_adapter.read_history(run)
-    assert any('failed' in item.value.lower() for item in app.info)
-    assert any('attempt 1' in item.value for item in app.text)
+    assert result.record.status == GenerationStatus.FAILED and result.record.generation_no == 1

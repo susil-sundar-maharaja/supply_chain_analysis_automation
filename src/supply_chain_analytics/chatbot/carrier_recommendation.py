@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from decimal import Decimal
-from typing import Mapping
+from typing import Any, Mapping
 
 from supply_chain_analytics.chatbot.carrier_comparison import (
     CarrierMeasure,
@@ -51,6 +51,8 @@ class Recommendation:
     warnings: tuple[str, ...] = ()
     notes: tuple[str, ...] = ()
     quantity: Decimal | None = None
+    # carrier_id -> current QuotedRate or None ("no quote on file"); display only, never used for ranking.
+    quotes: Mapping[str, Any] = field(default_factory=dict)
 
 
 def recommend(

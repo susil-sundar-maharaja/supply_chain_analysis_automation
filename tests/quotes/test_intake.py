@@ -226,9 +226,10 @@ def test_unexpected_apply_error_is_recorded_and_retried_not_raised(quote_env, se
         raise RuntimeError("synthetic defect")
     monkeypatch.setattr(QuoteRepository, "apply", broken)
     outcome = service.apply(receipt.run_id)
-    assert (outcome.status, outcome.failure_code) == ("RECEIVED", "APPLY_FAILED")
+    assert (outcome.status, outcome.failure_code) == ("FAILED", "APPLY_FAILED")
     monkeypatch.undo()
-    assert service.apply_pending()[0].status == "APPLIED"
+    assert runs(quote_env) == [("CAR901.xlsx", "FAILED", "APPLY_FAILED")]
+    assert service.apply_pending() == []  # a deterministic failure is terminal, never re-picked
 
 
 def test_altered_archive_is_never_applied(quote_env, service):
@@ -236,8 +237,51 @@ def test_altered_archive_is_never_applied(quote_env, service):
     [archive] = archived(quote_env)
     archive.write_bytes(build_xlsx([GOOD[0]]))
     outcome = service.apply(receipt.run_id)
-    assert (outcome.status, outcome.failure_code) == ("RECEIVED", "ARCHIVE_INTEGRITY_FAILURE")
+    assert (outcome.status, outcome.failure_code) == ("FAILED", "ARCHIVE_INTEGRITY_FAILURE")
     assert table(quote_env, "SELECT count(*) FROM carrier_quotes") == [(0,)]
+    assert runs(quote_env) == [("CAR901.xlsx", "FAILED", "ARCHIVE_INTEGRITY_FAILURE")]
+    assert table(quote_env, "SELECT completed_at IS NOT NULL FROM quote_intake_runs") == [(1,)]
+    assert service.apply_pending() == []
+
+
+def limit_service(env, rows):
+    capped = QuoteIntakeService(env.settings.model_copy(update=dict(quote_max_data_rows=rows)),
+                                QuoteRepository(env.store), today=lambda: TODAY)
+    capped.ensure_directories()
+    return capped
+
+
+def test_policy_limit_reject_can_be_redropped_after_the_cap_is_raised(quote_env, service):
+    data = build_xlsx(GOOD)
+    first = limit_service(quote_env, 1).process_and_apply(drop(quote_env, "big.xlsx", data))
+    assert first.status == "REJECTED" and runs(quote_env) == [("big.xlsx", "REJECTED", "TOO_MANY_ROWS")]
+    again = service.process_and_apply(drop(quote_env, "big again.xlsx", data))
+    assert again.status == "APPLIED"
+    assert [r[1] for r in runs(quote_env)] == ["REJECTED", "APPLIED"]
+    assert len(archived(quote_env)) == 1 and table(quote_env, "SELECT count(*) FROM quote_files") == [(1,)]
+    assert table(quote_env, "SELECT count(*) FROM carrier_quotes")[0][0] > 0
+    third = service.process_and_apply(drop(quote_env, "third.xlsx", data))
+    assert third.status == "DUPLICATE"
+
+
+def test_failed_run_bytes_can_be_redropped_and_applied(quote_env, service, monkeypatch):
+    data = build_xlsx(GOOD)
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("synthetic defect")
+    monkeypatch.setattr(QuoteRepository, "apply", broken)
+    assert service.process_and_apply(drop(quote_env, "a.xlsx", data)).status == "FAILED"
+    monkeypatch.undo()
+    assert service.process_and_apply(drop(quote_env, "b.xlsx", data)).status == "APPLIED"
+    assert [r[1] for r in runs(quote_env)] == ["FAILED", "APPLIED"]
+
+
+def test_content_rejected_bytes_redropped_stay_a_duplicate(quote_env, service):
+    data = build_xlsx(GOOD, extra_sheets=("Notes",))
+    assert service.process_and_apply(drop(quote_env, "two.xlsx", data)).status == "REJECTED"
+    again = service.process_and_apply(drop(quote_env, "two again.xlsx", data))
+    assert again.status == "DUPLICATE"
+    assert [r[1] for r in runs(quote_env)] == ["REJECTED", "DUPLICATE"]
 
 
 def test_quote_folders_are_private_and_shipment_folders_untouched(quote_env, service):

@@ -960,3 +960,23 @@ def test_mocked_structured_provider_service_transitions_stay_offline(monkeypatch
     assert result.finding_reason == FindingValidationReason.OBSERVATION_CODE_INVALID
     assert failed.failed[1] == SafeErrorCode.INVALID_OUTPUT
     assert failed.saved is None and len(completions.calls) == 1
+
+
+def test_evidence_accepts_origin_and_destination_filters_and_rejects_non_strings():
+    for filters in (AnalyticsFilters(),
+                    AnalyticsFilters(origin="Pune", destination="Chennai")):
+        snapshot = make_snapshot(filters=filters)
+        validate_evidence(snapshot, snapshot.associated_run_id)
+
+    base = make_snapshot(filters=AnalyticsFilters(destination="Chennai"))
+    for field, bad in (("destination", 123), ("destination", ""), ("origin", ["Pune"])):
+        requested = json.loads(base.requested_filters_json)
+        scopes = json.loads(base.filter_scopes_json)
+        requested[field] = bad
+        for scope in scopes.values():
+            scope[field] = bad
+        changed = EvidenceSnapshot(base.associated_run_id, base.captured_at,
+                                   json.dumps(requested, sort_keys=True),
+                                   json.dumps(scopes, sort_keys=True), base.items)
+        with pytest.raises(EvidenceValidationError):
+            validate_evidence(changed, base.associated_run_id)

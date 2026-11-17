@@ -36,8 +36,10 @@ _CATEGORIES = (
 _FINDING_FIELDS = ("title", "observation", "evidence_ids", "uncertainty", "suggested_check")
 _FILTER_FIELDS = (
     "start_date", "end_date", "plant_ids", "warehouse_ids", "customer_ids",
-    "product_categories", "carrier_ids",
+    "product_categories", "carrier_ids", "origin", "destination",
 )
+_LIST_FILTER_FIELDS = _FILTER_FIELDS[2:7]
+_MAX_LOCATION_CHARS = 200
 _KPI_FIELDS = frozenset({
     "key", "label", "value", "unit", "date_basis", "numerator", "denominator",
     "eligible_rows", "excluded_rows", "date_unscoped_rows", "period_start",
@@ -358,7 +360,13 @@ def _check_filters(value: dict[str, Any]) -> None:
         _fail_evidence()
     if (requested["start_date"] and requested["start_date"] > requested["end_date"]):
         _fail_evidence()
-    for key in _FILTER_FIELDS[2:]:
+    for key in ("origin", "destination"):
+        place = requested[key]
+        if place is not None and not (
+            isinstance(place, str) and place.strip() and len(place) <= _MAX_LOCATION_CHARS
+        ):
+            _fail_evidence()
+    for key in _LIST_FILTER_FIELDS:
         items = requested[key]
         if not isinstance(items, list) or not all(isinstance(item, str) and item.strip() for item in items):
             _fail_evidence()

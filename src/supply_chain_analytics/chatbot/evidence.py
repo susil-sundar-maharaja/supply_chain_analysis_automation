@@ -57,6 +57,7 @@ from supply_chain_analytics.chatbot.tool_capabilities import (
 from supply_chain_analytics.config.settings import Settings, get_settings
 from supply_chain_analytics.kpi.metadata import META
 from supply_chain_analytics.kpi.models import AnalyticsFilters
+from supply_chain_analytics.quotes.lookup import format_quote
 
 logger = logging.getLogger(__name__)
 
@@ -193,6 +194,17 @@ class EvidenceStore:
                 line = f"[{r.evidence_id}] <redacted record>"
             lines.append(line)
         return "\n".join(lines)
+
+
+def _quote_details(quotes: Mapping[str, Any], carrier_id: str) -> dict[str, Any]:
+    """Code-read quote for a ranked carrier (numbers and text come from the quote table, never the LLM)."""
+    if carrier_id not in quotes:
+        return {}
+    quote = quotes[carrier_id]
+    if quote is None:
+        return {"quote": {"text": format_quote(None)}}
+    return {"quote": {"source": quote.source, "rate": str(quote.rate), "extra": str(quote.extra),
+                      "all_in": str(quote.all_in), "text": format_quote(quote)}}
 
 
 class _CarrierTokens:
@@ -475,6 +487,7 @@ class EvidenceBuilder:
         if raw.recommendation:
             rec_obj = raw.recommendation
             rankings = getattr(rec_obj, "rankings", {})
+            quotes = getattr(rec_obj, "quotes", {})
             for priority_key, rank_entries in rankings.items():
                 for rank_entry in rank_entries:
                     ev_id = f"E{counter}"
@@ -503,6 +516,7 @@ class EvidenceBuilder:
                             "metric_value": str(rank_entry.value),
                             "underlying_evidence_id": rank_entry.evidence_id,
                             "is_stale": rank_entry.is_stale,
+                            **_quote_details(quotes, rank_entry.carrier_id),
                         },
                     )
                     records.append(rec)

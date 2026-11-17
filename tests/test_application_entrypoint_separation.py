@@ -12,6 +12,8 @@ import pytest
     "dashboard.components", "exercise",
 ])
 def test_entrypoints_with_postgresql_imports_blocked(target):
+    if not os.environ.get("P0_D2_3_PRIVATE_ROOT"):
+        pytest.skip("P0_D2_3_PRIVATE_ROOT not set; the probe needs that private test root")
     root = Path(__file__).resolve().parents[1]
     result = subprocess.run([sys.executable, "-I", "-B",
         str(root/"tests/p0_d2_4_entrypoint_probe.py"), target],

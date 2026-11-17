@@ -200,6 +200,9 @@ def _render_carrier_rank(primary: TurnEvidenceRecord | None, others: Sequence[Tu
         base += f" based on latest {count} shipments"
     if date_range:
         base += f" ({date_range})"
+    quote = details.get("quote")
+    if isinstance(quote, Mapping) and quote.get("text"):
+        base += f"; {quote['text']}"
     return base + "."
 
 

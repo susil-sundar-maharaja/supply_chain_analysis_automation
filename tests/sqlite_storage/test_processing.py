@@ -49,6 +49,10 @@ def context(tmp_path):
     archive.mkdir(mode=0o700)
     settings = Settings(_env_file=None, DATABASE_URL=None, archive_folder=archive,
         input_folder=tmp_path/'inbox', rejected_folder=tmp_path/'rejected', log_folder=tmp_path/'logs',
+        # Keep quote folders private too, so a watcher started from this
+        # fixture never sweeps the real data/quotes folders.
+        quote_input_folder=tmp_path/'quotes'/'inbox', quote_archive_folder=tmp_path/'quotes'/'archive',
+        quote_rejected_folder=tmp_path/'quotes'/'rejected',
         etl_scratch_folder=scratch, etl_source_chunk_rows=5000,
         etl_max_quarantine_ratio=.1, automatic_ai_generation=False)
     return store, settings

@@ -47,6 +47,7 @@ def _unfiltered_hash() -> str:
         "start_date": value.start_date, "end_date": value.end_date,
         "plant_ids": [], "warehouse_ids": [], "customer_ids": [],
         "product_categories": [], "carrier_ids": [],
+        "origin": value.origin, "destination": value.destination,
     })
 
 

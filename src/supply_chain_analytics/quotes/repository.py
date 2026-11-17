@@ -29,7 +29,9 @@ from supply_chain_analytics.sqlite_ops.store import OperationalConflict, SQLiteO
 
 from .update_rule import CurrentQuote, Decision, decide
 from .validation import ALL_CUSTOMERS_KEY, QuoteKey, ValidRow, validate_rows
-from .workbook import EXPECTED_COLUMNS, WorkbookContent
+from .workbook import EXPECTED_COLUMNS, TOO_MANY_ROWS, WORKBOOK_TOO_LARGE, WorkbookContent
+
+POLICY_LIMIT_CODES = (WORKBOOK_TOO_LARGE, TOO_MANY_ROWS)
 
 SCALE = 10_000  # rates are stored as fixed scale-4 integers (like freight_cost_per_kg)
 _SCALE_DECIMAL = Decimal("0.0001")
@@ -451,6 +453,31 @@ class QuoteRepository:
             db.execute("UPDATE quote_intake_runs SET failure_code=?, failure_message=? "
                        "WHERE intake_run_id=? AND status='RECEIVED' AND completed_at IS NULL",
                        (code, message, str(run_id)))
+
+    def mark_failed(self, run_id: UUID, code: str, message: str) -> None:
+        """Terminal deterministic apply failure; the run is never re-picked by the sweep."""
+        with self.transaction(write=True) as db:
+            db.execute("UPDATE quote_intake_runs SET status='FAILED', failure_code=?, failure_message=?, "
+                       "completed_at=? WHERE intake_run_id=? AND status='RECEIVED'",
+                       (code, message, now(), str(run_id)))
+
+    def reopen_duplicate_if_retryable(self, run_id: UUID) -> bool:
+        """Turn a just-created DUPLICATE run back into RECEIVED when no earlier run for the same bytes
+        was APPLIED and each ended FAILED or REJECTED by a policy limit (raising the limit may now work)."""
+        with self.transaction(write=True) as db:
+            run = self._run(db, run_id)
+            if run is None or run["status"] != "DUPLICATE" or run["checksum_sha256"] is None:
+                return False
+            earlier = db.execute(
+                "SELECT status, failure_code FROM quote_intake_runs WHERE checksum_sha256=? "
+                "AND intake_run_id<>? AND status<>'DUPLICATE'", (run["checksum_sha256"], str(run_id))).fetchall()
+            if not earlier or any(
+                    r["status"] != "FAILED" and not (r["status"] == "REJECTED" and r["failure_code"] in POLICY_LIMIT_CODES)
+                    for r in earlier):
+                return False
+            db.execute("UPDATE quote_intake_runs SET status='RECEIVED', completed_at=NULL WHERE intake_run_id=?",
+                       (str(run_id),))
+            return True
 
     def status_report(self, *, limit: int = 20) -> dict[str, Any]:
         """Read-only totals and the most recent runs (for the operator `status` command)."""

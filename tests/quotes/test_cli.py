@@ -75,7 +75,7 @@ def test_run_once_first_applies_runs_left_received_by_an_earlier_crash(app, caps
     assert table(wal, "SELECT status FROM quote_intake_runs") == [("APPLIED",)]
 
 
-def test_run_once_exits_1_when_a_run_is_left_for_retry(app, capsys):
+def test_run_once_exits_1_when_a_run_ends_failed(app, capsys):
     env, wal = app
     assert cli.main(["run-once"]) == 0  # creates the quote folders
     with WorkerLease(env.store) as lease:
@@ -87,7 +87,7 @@ def test_run_once_exits_1_when_a_run_is_left_for_retry(app, capsys):
     archive.write_bytes(build_xlsx([[*ROW[:4], 99, 0, None, ROW[7]]]))
     capsys.readouterr()
     assert cli.main(["run-once"]) == 1
-    assert "x.xlsx: RECEIVED ARCHIVE_INTEGRITY_FAILURE" in capsys.readouterr().out
+    assert "x.xlsx: FAILED ARCHIVE_INTEGRITY_FAILURE" in capsys.readouterr().out
     assert table(wal, "SELECT count(*) FROM carrier_quotes") == [(0,)]
 
 

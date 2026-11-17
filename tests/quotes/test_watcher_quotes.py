@@ -211,6 +211,7 @@ def test_symlink_in_quote_inbox_is_routed_to_quotes_not_to_shipments(settings, t
     watcher, shipments, _p = build(settings, quotes)
     watcher.start()
     try:
+        watcher.queue.join()  # let the startup sweep finish so it cannot also pick up the link
         outside = tmp_path / "elsewhere.xlsx"
         outside.write_bytes(b"x")
         link = settings.quote_input_folder / "link.xlsx"

@@ -10,12 +10,15 @@ Two stages, like shipments (DESIGN 4.1 P1, seam R1):
 2. Apply reads the archived bytes (size and SHA-256 re-verified, no TOCTOU), reads
    the workbook and writes in one transaction. A whole-file reject writes a rejected
    copy + reason first, then marks the run ``REJECTED`` (idempotent on restart).
-   ``SQLITE_BUSY`` or any unexpected error leaves the run ``RECEIVED`` with a failure
-   code, so the next sweep retries it. Quotes never touch shipment records.
+   ``SQLITE_BUSY`` leaves the run ``RECEIVED`` with a failure code, so the next sweep
+   retries it; any other apply failure is deterministic and ends the run ``FAILED``
+   (never re-picked). Re-dropping bytes whose earlier runs all ended ``FAILED`` or by a
+   policy-limit reject creates a fresh run. Quotes never touch shipment records.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 import hashlib
 import json
@@ -89,6 +92,13 @@ class QuoteIntakeService(SQLiteIngestionService):
         if observation.size > self.quote_settings.quote_max_file_size_bytes:
             raise RejectedFileError(ErrorCode.FILE_TOO_LARGE, "File exceeds QUOTE_MAX_FILE_SIZE_BYTES")
 
+    def process(self, candidate: Path) -> IngestionResult:
+        receipt = super().process(candidate)
+        if (receipt.status == "DUPLICATE" and receipt.run_id is not None
+                and self.quote_repository.reopen_duplicate_if_retryable(receipt.run_id)):
+            return dataclasses.replace(receipt, status="RECEIVED", ready_for_future_etl=True)
+        return receipt
+
     def process_and_apply(self, candidate: Path) -> QuoteIntakeResult:
         """Receive one inbox file; apply it when it is newly received."""
         receipt = self.process(candidate)
@@ -107,13 +117,13 @@ class QuoteIntakeService(SQLiteIngestionService):
         try:
             data = self._read_archived(record)
         except IngestionError as error:
-            return self._retry_later(run_id, record, str(error.code), error.safe_message)
+            return self._fail(run_id, record, str(error.code), error.safe_message)
         except ETLTechnicalError:
-            return self._retry_later(run_id, record, str(ErrorCode.ARCHIVE_INTEGRITY_FAILURE),
-                                     "Quotation archive failed its safety check")
+            return self._fail(run_id, record, str(ErrorCode.ARCHIVE_INTEGRITY_FAILURE),
+                              "Quotation archive failed its safety check")
         except OSError:
-            return self._retry_later(run_id, record, str(ErrorCode.ARCHIVE_FAILURE),
-                                     "Quotation archive could not be read")
+            return self._fail(run_id, record, str(ErrorCode.ARCHIVE_FAILURE),
+                              "Quotation archive could not be read")
         try:
             workbook = read_quote_workbook(
                 data, max_file_bytes=self.quote_settings.quote_max_file_size_bytes,
@@ -125,12 +135,12 @@ class QuoteIntakeService(SQLiteIngestionService):
             outcome = self.quote_repository.apply(run_id, workbook, today=self.today())
         except sqlite3.OperationalError as error:
             if not _busy(error):
-                return self._retry_later(run_id, record, APPLY_FAILED, "Quotation apply failed; it will be retried")
+                return self._fail(run_id, record, APPLY_FAILED, "Quotation apply failed")
             return self._retry_later(run_id, record, DATABASE_BUSY, "Database was busy; the quotation will be retried")
         except WorkerOwnershipError:
             raise  # lost worker ownership must stop the caller, never be retried here
         except Exception:
-            return self._retry_later(run_id, record, APPLY_FAILED, "Quotation apply failed; it will be retried")
+            return self._fail(run_id, record, APPLY_FAILED, "Quotation apply failed")
         self._log(run_id, record, outcome.status, None)
         return outcome
 
@@ -157,8 +167,8 @@ class QuoteIntakeService(SQLiteIngestionService):
         try:
             self._write_rejected_copy(run_id, record, data, rejected)
         except (OSError, IngestionError):
-            return self._retry_later(run_id, record, str(ErrorCode.REJECTED_WRITE_FAILURE),
-                                     "Unable to retain the rejected quotation copy")
+            return self._fail(run_id, record, str(ErrorCode.REJECTED_WRITE_FAILURE),
+                              "Unable to retain the rejected quotation copy")
         outcome = self.quote_repository.reject(run_id, rejected.code, rejected.message)
         self._log(run_id, record, outcome.status, rejected.code)
         return outcome
@@ -199,6 +209,20 @@ class QuoteIntakeService(SQLiteIngestionService):
             os.replace(temporary, destination)
         finally:
             temporary.unlink(missing_ok=True)
+
+    def _fail(self, run_id: UUID, record: FileRecord, code: str, message: str) -> ApplyOutcome:
+        """Deterministic failure: the run ends FAILED so the sweep never re-picks it."""
+        try:
+            self.quote_repository.mark_failed(run_id, code, message)
+        except WorkerOwnershipError:
+            raise
+        except Exception:
+            LOGGER.error("stage=quote_apply source=quote outcome=failure_not_recorded failure_code=%s",
+                         code, extra={"run_id": str(run_id)})
+            self._log(run_id, record, "RECEIVED", code)
+            return ApplyOutcome(run_id, "RECEIVED", failure_code=code)
+        self._log(run_id, record, "FAILED", code)
+        return ApplyOutcome(run_id, "FAILED", failure_code=code)
 
     def _retry_later(self, run_id: UUID, record: FileRecord, code: str, message: str) -> ApplyOutcome:
         try:

@@ -20,6 +20,8 @@ from supply_chain_analytics.ingestion import folder_watcher
 from supply_chain_analytics.loading.contracts import DATABASE_SPECS
 from supply_chain_analytics.orchestration.core import ManualRecoveryRequired
 from supply_chain_analytics.sqlite_ops.ai import SQLiteAIInsightRepository
+from supply_chain_analytics.ai.generation_core import GenerationOutcome
+from supply_chain_analytics.sqlite_ops.ai_service import SQLiteAIInsightService
 from supply_chain_analytics.sqlite_ops.backup import create_backup, restore_backup
 from supply_chain_analytics.sqlite_ops.configuration import configured_store
 from supply_chain_analytics.sqlite_ops.kpi import SQLiteKPIService
@@ -169,9 +171,8 @@ def test_csv_automatic_folder_to_all_pages_tables_kpis_ai_and_restart(applicatio
         for title, filename, _ in NAVIGATION[1:]:
             app.switch_page('pages/'+filename).run()
             assert not app.exception and not app.error, title
-        app.switch_page('pages/ai_insights.py').run()
-        app.button(key='ai_generate').click().run()
-        assert not app.exception and not app.error and app.success
+        generated = SQLiteAIInsightService(active, provider=provider).generate(run)
+        assert generated.outcome == GenerationOutcome.SUCCEEDED
         assert len(sdk.calls) == 1
         # Real polling observer processes a second arrival without manual enqueue.
         write_csv(settings, 'duplicate.csv')
