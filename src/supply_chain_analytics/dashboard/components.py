@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from calendar import monthrange
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from html import escape
 from typing import Iterable
@@ -196,6 +198,96 @@ def render_trend_chart(title: str, points, *, color: str = ACCENT) -> None:
     figure.update_xaxes(showgrid=False)
     figure.update_yaxes(gridcolor="#D6DCE4")
     st.plotly_chart(figure, width="stretch", alt=title)
+
+
+@dataclass(frozen=True, slots=True)
+class FreightSpendMonth:
+    month: date
+    value: Decimal | None
+    change_amount: Decimal | None
+    change_pct: Decimal | None
+    direction: str | None
+
+
+def _month_end(month_start: date) -> date:
+    return month_start.replace(day=monthrange(month_start.year, month_start.month)[1])
+
+
+def _previous_month(month_start: date) -> date:
+    return (month_start.replace(day=1) - timedelta(days=1)).replace(day=1)
+
+
+def freight_spend_months(points, today: date, filters=None, n: int = 4) -> tuple[FreightSpendMonth, ...]:
+    """Last ``n`` complete months of freight spend with change vs the previous calendar month."""
+    values = {point.period_start: point.value for point in points}
+    start = getattr(filters, "start_date", None)
+    end = getattr(filters, "end_date", None)
+    current_month = today.replace(day=1)
+    complete = sorted(
+        month for month in values
+        if month < current_month
+        and (start is None or month >= start)
+        and (end is None or _month_end(month) <= end)
+    )
+    rows = []
+    for month in complete[-n:] if n > 0 else ():
+        value = values[month]
+        previous_month = _previous_month(month)
+        previous = values.get(previous_month) if previous_month in complete else None
+        amount = pct = direction = None
+        if value is not None and previous:
+            amount = value - previous
+            pct = (amount / previous * 100).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            direction = "Increase" if amount > 0 else "Decrease" if amount < 0 else "No change"
+        rows.append(FreightSpendMonth(month, value, amount, pct, direction))
+    return tuple(rows)
+
+
+def _signed(value: Decimal) -> str:
+    return ("+" if value > 0 else "") + format_number(value)
+
+
+def _freight_change_text(row: FreightSpendMonth) -> str:
+    if row.change_amount is None or row.change_pct is None:
+        return "n/a"
+    return f"₹{_signed(row.change_amount)} ({_signed(row.change_pct)}%) {row.direction}"
+
+
+def render_freight_spend_chart(rows, *, requested: int = 4) -> None:
+    rows = tuple(rows)
+    if not rows:
+        render_no_data(analytical_empty_message())
+        return
+    figure = go.Figure(
+        go.Bar(
+            x=[f"{row.month:%b %Y}" for row in rows],
+            y=[float(row.value) if row.value is not None else None for row in rows],
+            marker_color=ACCENT,
+            text=[f"₹{format_number(row.value)}" for row in rows],
+            textposition="outside",
+            customdata=[
+                f"{row.month:%b %Y}<br>Freight cost: ₹{format_number(row.value)}"
+                f"<br>Change: {_freight_change_text(row)}"
+                for row in rows
+            ],
+            hovertemplate="%{customdata}<extra></extra>",
+        )
+    )
+    figure.update_layout(
+        title="Monthly freight spend",
+        xaxis_title="Month",
+        yaxis_title="Freight cost (₹)",
+        margin={"l": 16, "r": 16, "t": 56, "b": 16},
+        paper_bgcolor="white",
+        plot_bgcolor="white",
+        font={"color": PRIMARY, "family": "Segoe UI, sans-serif"},
+    )
+    figure.update_xaxes(showgrid=False)
+    figure.update_yaxes(gridcolor="#D6DCE4")
+    st.plotly_chart(figure, width="stretch", alt="Monthly freight spend, last 4 complete months")
+    if len(rows) < requested:
+        noun = "month" if len(rows) == 1 else "months"
+        st.info(f"Only {len(rows)} complete {noun} of freight data available for the selected filters.")
 
 
 def _breakdown_display(row: KPIBreakdown) -> dict[str, str]:

@@ -433,3 +433,6 @@ class SQLitePoCKPIService:
 
     def get_production_trend(self, filters: AnalyticsFilters, interval: TrendInterval) -> tuple[KPITrendPoint, ...]:
         return self._trend("production_attainment_pct", filters, interval)
+
+    def get_freight_cost_trend(self, filters: AnalyticsFilters, interval: TrendInterval) -> tuple[KPITrendPoint, ...]:
+        return self._trend("total_freight_cost", filters, interval)

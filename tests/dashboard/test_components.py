@@ -111,3 +111,100 @@ def test_rendered_breakdown_and_trend_use_preformatted_hover(monkeypatch) -> Non
     assert "Numerator: 245" in figures[1].data[0].customdata[0]
     assert "Denominator: 325" in figures[1].data[0].customdata[0]
     assert "null" not in figures[1].data[0].customdata[0].lower()
+
+
+def _freight_point(year, month, value):
+    return KPITrendPoint("total_freight_cost", TrendInterval.MONTH, date(year, month, 1),
+                         None if value is None else Decimal(value), None, None, 1, 0)
+
+
+def test_freight_spend_shows_four_newest_complete_months_with_changes() -> None:
+    points = tuple(_freight_point(2026, m, v) for m, v in
+                   ((3, "1000"), (4, "1200"), (5, "1200"), (6, "900"), (7, "1000.50"), (8, "1100")))
+    rows = components.freight_spend_months(points, date(2026, 9, 15))
+    assert [r.month for r in rows] == [date(2026, 5, 1), date(2026, 6, 1), date(2026, 7, 1), date(2026, 8, 1)]
+    # first bar's change uses April (outside the 4-month window)
+    assert (rows[0].change_amount, rows[0].change_pct, rows[0].direction) == (Decimal("0"), Decimal("0.00"), "No change")
+    assert (rows[1].change_amount, rows[1].change_pct, rows[1].direction) == (Decimal("-300"), Decimal("-25.00"), "Decrease")
+    assert (rows[2].change_amount, rows[2].change_pct, rows[2].direction) == (Decimal("100.50"), Decimal("11.17"), "Increase")
+    assert rows[3].value == Decimal("1100") and rows[3].change_amount == Decimal("99.50")
+
+
+def test_freight_spend_excludes_current_partial_and_future_months() -> None:
+    points = (_freight_point(2026, 8, "100"), _freight_point(2026, 9, "50"), _freight_point(2026, 10, "70"))
+    rows = components.freight_spend_months(points, date(2026, 9, 15))
+    assert [r.month for r in rows] == [date(2026, 8, 1)]
+
+
+def test_freight_spend_excludes_months_truncated_by_filter_dates() -> None:
+    from supply_chain_analytics.kpi import AnalyticsFilters
+
+    points = tuple(_freight_point(2026, m, "100") for m in (5, 6, 7, 8))
+    filters = AnalyticsFilters(start_date=date(2026, 6, 10), end_date=date(2026, 8, 15))
+    rows = components.freight_spend_months(points, date(2026, 9, 15), filters)
+    assert [r.month for r in rows] == [date(2026, 7, 1)]
+    full = AnalyticsFilters(start_date=date(2026, 6, 1), end_date=date(2026, 8, 31))
+    assert [r.month for r in components.freight_spend_months(points, date(2026, 9, 15), full)] == [
+        date(2026, 6, 1), date(2026, 7, 1), date(2026, 8, 1)]
+
+
+def test_freight_spend_change_ignores_previous_month_truncated_by_filter_start() -> None:
+    from supply_chain_analytics.kpi import AnalyticsFilters
+
+    points = (_freight_point(2026, 6, "10"), _freight_point(2026, 7, "100"), _freight_point(2026, 8, "100"))
+    filters = AnalyticsFilters(start_date=date(2026, 6, 10), end_date=date(2026, 8, 31))
+    rows = components.freight_spend_months(points, date(2026, 9, 15), filters)
+    assert [r.month for r in rows] == [date(2026, 7, 1), date(2026, 8, 1)]
+    assert (rows[0].change_amount, rows[0].change_pct, rows[0].direction) == (None, None, None)
+    assert (rows[1].change_amount, rows[1].direction) == (Decimal("0"), "No change")
+
+
+def test_freight_spend_change_is_not_available_without_usable_previous_month() -> None:
+    points = (_freight_point(2026, 3, "0"), _freight_point(2026, 4, "10"),
+              _freight_point(2026, 6, "20"), _freight_point(2026, 7, None), _freight_point(2026, 8, "30"))
+    rows = {r.month.month: r for r in components.freight_spend_months(points, date(2026, 9, 1), n=5)}
+    for month in (4, 6, 8):  # previous zero, missing, None
+        assert (rows[month].change_amount, rows[month].change_pct, rows[month].direction) == (None, None, None)
+    assert rows[7].value is None and rows[7].change_amount is None
+    assert components.freight_spend_months((), date(2026, 9, 1)) == ()
+
+
+def _spend_rows(*values):
+    points = tuple(_freight_point(2026, 4 + i, v) for i, v in enumerate(values))
+    return components.freight_spend_months(points, date(2026, 12, 1))
+
+
+def test_freight_spend_chart_shows_bars_with_rupee_change_labels(monkeypatch) -> None:
+    figures, infos = [], []
+    monkeypatch.setattr(components.st, "plotly_chart", lambda figure, **kwargs: figures.append((figure, kwargs)))
+    monkeypatch.setattr(components.st, "info", lambda message, **kwargs: infos.append(message))
+    components.render_freight_spend_chart(_spend_rows("1000", "1100", "990", "1500"))
+    figure, kwargs = figures[0]
+    bar = figure.data[0]
+    assert kwargs["alt"] == "Monthly freight spend, last 4 complete months"
+    assert list(bar.x) == ["Apr 2026", "May 2026", "Jun 2026", "Jul 2026"]
+    assert list(bar.y) == [1000.0, 1100.0, 990.0, 1500.0]
+    assert bar.customdata[0].endswith("Change: n/a")
+    assert "₹1,100.00" in bar.customdata[1] and "₹+100.00 (+10.00%) Increase" in bar.customdata[1]
+    assert "₹-110.00 (-10.00%) Decrease" in bar.customdata[2]
+    assert infos == []
+
+
+def test_freight_spend_chart_explains_fewer_than_four_months(monkeypatch) -> None:
+    infos = []
+    monkeypatch.setattr(components.st, "plotly_chart", lambda *a, **k: None)
+    monkeypatch.setattr(components.st, "info", lambda message, **kwargs: infos.append(message))
+    components.render_freight_spend_chart(_spend_rows("1000", "1100"))
+    assert infos == ["Only 2 complete months of freight data available for the selected filters."]
+    infos.clear()
+    components.render_freight_spend_chart(_spend_rows("1000"))
+    assert infos == ["Only 1 complete month of freight data available for the selected filters."]
+
+
+def test_freight_spend_chart_without_rows_shows_empty_message(monkeypatch) -> None:
+    shown, charts = [], []
+    monkeypatch.setattr(components, "analytical_empty_message", lambda: "EMPTY")
+    monkeypatch.setattr(components, "render_no_data", shown.append)
+    monkeypatch.setattr(components.st, "plotly_chart", lambda *a, **k: charts.append(1))
+    components.render_freight_spend_chart(())
+    assert shown == ["EMPTY"] and charts == []

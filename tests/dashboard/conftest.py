@@ -94,6 +94,7 @@ def dashboard_query_stubs(monkeypatch):
     monkeypatch.setattr(queries, "get_delivery_freight_kpis", lambda filters: bundle("delivery_freight"))
     monkeypatch.setattr(queries, "get_otif_trend", lambda *args: ())
     monkeypatch.setattr(queries, "get_production_trend", lambda *args: ())
+    monkeypatch.setattr(queries, "get_freight_cost_trend", lambda *args: ())
     monkeypatch.setattr(queries, "get_stockout_by_warehouse", lambda filters: ())
     monkeypatch.setattr(queries, "get_freight_by_carrier", lambda filters: ())
     monkeypatch.setattr(queries, "get_kpi_breakdown", lambda *args: ())

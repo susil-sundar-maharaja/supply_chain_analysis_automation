@@ -1,10 +1,14 @@
 """Delivery and Freight page script."""
 
+from datetime import date
+
 import streamlit as st
 
 from supply_chain_analytics.dashboard import queries
 from supply_chain_analytics.dashboard.components import (
     PRIMARY,
+    freight_spend_months,
+    render_freight_spend_chart,
     safe_fetch,
     render_breakdown,
     render_kpi_cards,
@@ -33,6 +37,11 @@ if bundle is not None:
     otif = safe_fetch("delivery_otif_trend", queries.get_otif_trend, filters, TrendInterval.MONTH)
     if otif is not None:
         render_trend_chart("Monthly OTIF", otif, color=PRIMARY)
+
+    st.subheader("Monthly freight spend")
+    freight_trend = safe_fetch("delivery_freight_spend_trend", queries.get_freight_cost_trend, filters, TrendInterval.MONTH)
+    if freight_trend is not None:
+        render_freight_spend_chart(freight_spend_months(freight_trend, date.today(), filters))
 
     carrier_rows = safe_fetch("freight_by_carrier", queries.get_freight_by_carrier, filters)
     if carrier_rows is not None:

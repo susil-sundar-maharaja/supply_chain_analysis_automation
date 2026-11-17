@@ -118,6 +118,11 @@ def get_production_trend(filters: AnalyticsFilters, interval: TrendInterval):
 
 
 @_routed
+def get_freight_cost_trend(filters: AnalyticsFilters, interval: TrendInterval):
+    raise RuntimeError("Must be dispatched through dashboard_snapshot")
+
+
+@_routed
 def get_stockout_by_warehouse(filters: AnalyticsFilters):
     raise RuntimeError("Must be dispatched through dashboard_snapshot")
 

@@ -66,7 +66,7 @@ def test_kpi_filter_comparison_trend_breakdown_contracts(permanent, filters):
                      'get_stockout_by_warehouse','get_freight_by_carrier'):
             assert getattr(queries,name)(filters) == getattr(service,name)(filters)
         for interval in TrendInterval:
-            for name in ('get_otif_trend','get_production_trend'):
+            for name in ('get_otif_trend','get_production_trend','get_freight_cost_trend'):
                 assert getattr(queries,name)(filters,interval) == getattr(service,name)(filters,interval)
         assert queries.get_kpi_breakdown('otif_pct',BreakdownDimension.CUSTOMER,filters) == service.get_kpi_breakdown('otif_pct',BreakdownDimension.CUSTOMER,filters)
 

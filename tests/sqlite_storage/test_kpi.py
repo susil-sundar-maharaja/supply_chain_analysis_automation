@@ -430,3 +430,18 @@ def test_real_processor_reopen_and_replay_preserve_kpis_and_operational_evidence
     reopened = SQLiteOperationalStore(store.path,store.root,store.scratch_root,'WAL',250)
     assert SQLiteKPIService(reopened).get_executive_kpis() == first
     assert state(reopened) == before
+
+
+def test_freight_cost_trend_matches_month_breakdown_and_respects_filters(permanent):
+    store, _, _ = permanent
+    with store.transaction(write=True) as db:
+        db.execute("INSERT INTO carriers SELECT 'CAR2','Second carrier',first_seen_run_id,last_seen_run_id FROM carriers WHERE carrier_id='CAR1'")
+        db.execute("UPDATE shipments SET carrier_id='CAR2' WHERE shipment_id='SH2B'")
+    service = SQLiteKPIService(store)
+    trend = service.get_freight_cost_trend(AnalyticsFilters(), TrendInterval.MONTH)
+    breakdown = service.get_kpi_breakdown('total_freight_cost', Dim.MONTH, AnalyticsFilters())
+    assert trend and [(p.period_start, p.value) for p in trend] == [(b.dimension_value, b.result.value) for b in breakdown]
+    assert all(p.kpi_key == 'total_freight_cost' and p.interval is TrendInterval.MONTH for p in trend)
+    assert sum(p.value for p in trend) == Decimal('200.06')
+    carrier = service.get_freight_cost_trend(AnalyticsFilters(carrier_ids=('CAR1',)), TrendInterval.MONTH)
+    assert sum(p.value for p in carrier) == Decimal('140.03')

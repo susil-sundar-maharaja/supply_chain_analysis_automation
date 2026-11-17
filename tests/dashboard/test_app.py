@@ -265,3 +265,38 @@ def test_latest_run_with_no_dq_events_uses_empty_event_message(dashboard_query_s
     app = AppTest.from_file(str(APP_PATH), default_timeout=30).run().switch_page("pages/data_quality.py").run()
     assert not app.exception
     assert any(item.value == "No data-quality events found." for item in app.info)
+
+
+def _complete_month_starts(count):
+    from datetime import date
+
+    month = date.today().replace(day=1)
+    starts = []
+    for _ in range(count):
+        month = (month - timedelta(days=1)).replace(day=1)
+        starts.append(month)
+    return tuple(reversed(starts))
+
+
+def test_delivery_page_monthly_freight_spend_uses_page_filters_and_explains_short_history(dashboard_query_stubs, monkeypatch) -> None:
+    from supply_chain_analytics.dashboard import queries
+    from supply_chain_analytics.kpi import KPITrendPoint, TrendInterval
+
+    calls = []
+    older, newest = _complete_month_starts(2)
+
+    def freight_trend(filters, interval):
+        calls.append((filters, interval))
+        return tuple(KPITrendPoint("total_freight_cost", interval, month, Decimal(value), None, None, 1, 0)
+                     for month, value in ((older, "100"), (newest, "150")))
+
+    monkeypatch.setattr(queries, "get_freight_cost_trend", freight_trend)
+    app = AppTest.from_file(str(PAGES_DIR / "delivery_freight.py"), default_timeout=30)
+    app.session_state["filter_context"] = {**empty_filter_context(), "customer_ids": ("C-1",)}
+    app.session_state["dashboard_page_title"] = "Delivery & Freight"
+    app.run()
+    assert not app.exception
+    assert [call[1] for call in calls] == [TrendInterval.MONTH]
+    assert calls[0][0].customer_ids == ("C-1",)
+    assert any(item.value == "Monthly freight spend" for item in app.subheader)
+    assert any("Only 2 complete months of freight data" in item.value for item in app.info)
