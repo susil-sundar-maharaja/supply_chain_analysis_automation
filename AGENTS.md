@@ -7,7 +7,7 @@ This project automates B2B manufacturing supply-chain analysis from a folder-del
 ## Project State
 
 - Project: B2B Manufacturing Supply Chain Analysis Automation
-- Chatbot status (2026-11-16): P0-CUTOVER, CHATBOT-M1..M5, AGENT-M1..M9 (CHATBOT-M5H + former M6) and AGENT-FIX-P0, P1, P1B, P2A, P2B, P2C, P2D are complete. No next milestone is approved. Normal live Groq dispatch remains disabled. Requirements: PRD §16.2–§16.5.
+- Chatbot status (2026-11-17): P0-CUTOVER, CHATBOT-M1..M5, AGENT-M1..M9 (CHATBOT-M5H + former M6) and AGENT-FIX-P0, P1, P1B, P2A, P2B, P2C, P2D are complete. DASH-M1 (monthly freight spend chart) and QUOTE-M1 (synthetic quotation generator, done before QUOTE-M0 at operator request) are complete (2026-11-17); QUOTE-M0 quotation docs review is complete (2026-11-17); QUOTE-M2 quotation intake (SQLite revision 2) is complete (2026-11-17). Next milestone is QUOTE-M3 (PRD §10.5, §16.3; see PROJECT_ROADMAP.md). Normal live Groq dispatch remains disabled. Requirements: PRD §16.2–§16.5.
 - Current Linux root: `/home/susil/Projects/supply_chain_analysis_automation`; historical Windows root: `E:\python\supply_chain_analysis_automation`. Windows compatibility remains required.
 - Canonical PRD: `B2B_Manufacturing_Supply_Chain_Automation_PRD.md`
 - Authoritative Status & Roadmap: `PROJECT_ROADMAP.md` (authoritative status reference across all milestones)
@@ -98,9 +98,9 @@ INSPECT -> PLAN -> OPERATOR APPROVAL -> IMPLEMENT -> VERIFY AND SAVE EVIDENCE ->
 
 ## Project Guardrails
 
-- Gmail and email ingestion are permanently out of scope. The only intake channel is `data/inbox/`; do not reintroduce Gmail, OAuth, email polling, or Pub/Sub.
-- Do not change the synthetic generator's business logic or seed without approval.
-- Do not modify the sample CSV or issue manifest. The issue manifest is test-only and never business input.
+- Gmail and email ingestion are permanently out of scope. The intake channels are `data/inbox/` (shipments) and `data/quotes/inbox/` (transporter quotations, PRD §10.5); do not reintroduce Gmail, OAuth, email polling, or Pub/Sub.
+- Do not change the synthetic generators' business logic or seed without approval (shipments: `scripts/generate_manufacturing_supply_chain_dataset.py`; quotations: `scripts/generate_carrier_quotations.py`).
+- Do not modify the sample CSV or issue manifest, or the sample quotation files in `data/quotes/sample/` and their `quotation_issue_manifest.csv`. Both issue manifests are test-only and never business input.
 - Do not persist an intermediate CSV-to-JSON conversion.
 - SQLite is the approved authoritative store for the single-user application (S5-F2, 2026-10-29). P0-PG2 retired PostgreSQL runtime paths in this candidate; any remaining compatibility references are historical. DATABASE_URL alone does not select PostgreSQL. Raw CSV is the immutable archive and audit input.
 - Never blindly drop missing values or automatically delete statistical outliers. Quarantine unsafe data.

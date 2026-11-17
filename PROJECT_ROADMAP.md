@@ -46,7 +46,7 @@ changes it. **NLU decided 2026-11-15:** part of the Planner, English only, names
 
 ### Chatbot agent milestones AGENT-M1..AGENT-M9 (approved naming 2026-11-15)
 
-**Next milestone: none approved (chatbot agent milestones and AGENT-FIX-P0..P2D complete, 2026-11-16).** Open items stay in MEMORY.md. Update this line when each milestone closes. Every milestone follows the AGENTS.md workflow (inspect, plan, operator approval, TDD, evidence, advisor and architecture review, MEMORY.md update, sign-off). Requirements: PRD §16.2–16.5 (the only PRD). AGENT-M1..M8 together are CHATBOT-M5H; AGENT-M9 is the former CHATBOT-M6 scope. The names AGENT-M1..M9 are distinct from the completed project M1–M10 and CHATBOT-M1..M5.
+**Chatbot agent milestones and AGENT-FIX-P0..P2D complete (2026-11-16).** DASH-M1, QUOTE-M0, QUOTE-M1 and QUOTE-M2 complete (2026-11-17). Next milestone: QUOTE-M3 (see the quotation and freight-spend section below). Open items stay in MEMORY.md. Update this line when each milestone closes. Every milestone follows the AGENTS.md workflow (inspect, plan, operator approval, TDD, evidence, advisor and architecture review, MEMORY.md update, sign-off). Requirements: PRD §16.2–16.5 (the only PRD). AGENT-M1..M8 together are CHATBOT-M5H; AGENT-M9 is the former CHATBOT-M6 scope. The names AGENT-M1..M9 are distinct from the completed project M1–M10 and CHATBOT-M1..M5.
 
 | Milestone | Scope | Depends on |
 |---|---|---|
@@ -71,6 +71,18 @@ Audit fixes after AGENT-M9 (all complete; evidence under `/home/susil/sca_worksp
 | **AGENT-FIX-P2B** | Tracing guard, isolated graph run, recursion limit, forbidden-content scan, audit privacy | Complete; 912 passed |
 | **AGENT-FIX-P2C** | Session-cached chat service; question-part coverage; JSONL audit sink settings | Complete; 1084 passed, 1 Windows skip |
 | **AGENT-FIX-P2D** | Executor argument validation; tool_capabilities.py; multi-customer refusal; relative-period anchor; tokens in Answer prompt | Complete; 1152 passed, 1 Windows skip |
+
+### Quotation and freight-spend milestones (approved naming 2026-11-16)
+
+**Next milestone: QUOTE-M3.** DASH-M1, QUOTE-M0, QUOTE-M1 and QUOTE-M2 are complete (2026-11-17; QUOTE-M1 was done before QUOTE-M0 at operator request). Update this line when each milestone closes. Each follows the AGENTS.md workflow (inspect, plan, operator approval, TDD, evidence, advisor review, MEMORY.md update, sign-off). Requirements: PRD §10.5 (quotation intake), §15 (monthly freight spend), §16.3 (quoted rate in carrier answers). Planning notes: `/home/susil/sca_workspace/evidence/QUOTE-DASH-PLAN/`.
+
+| Milestone | Scope | Depends on / status |
+|---|---|---|
+| **DASH-M1** | Delivery and Freight page: bar chart of total freight cost for the last 4 complete months with change vs previous month (₹, %, up/down); uses M6 `total_freight_cost` monthly trend, no new formula; respects filters; fewer-than-4-months message | **Complete 2026-11-17** |
+| **QUOTE-M0** | Docs: PRD §10.5, §16.3 quoted rate, AGENTS.md intake rule (applied 2026-11-16; reviewed and updated 2026-11-17: status lines, validation gaps G1–G4, QUOTE-M2 notes) | **Complete 2026-11-17** |
+| **QUOTE-M1** | `scripts/generate_carrier_quotations.py` (own seed): synthetic `.xlsx` quotes for the 12 transporters near recent actual cost per kg, customer-specific and all-customers quotes, a few bad rows; `openpyxl` dependency with hash in the lock | **Complete 2026-11-17** (done before QUOTE-M0 at operator request) |
+| **QUOTE-M2** | `data/quotes/inbox` intake with file safety, row validation and quarantine; SQLite revision 2 `carrier_quotes` (current) + `carrier_quote_history`; newer quote replaces current; backup/restore support; follow every PRD §10.5 validation and update rule (incl. Excel/ISO dates, per-row carrier check, same-date conflict, whole-file reject) | **Complete 2026-11-17** (evidence `/home/susil/sca_workspace/evidence/QUOTE-M2`) |
+| **QUOTE-M3** | Chatbot: quoted ₹/kg next to actual ₹/kg for each top-3 carrier (customer quote, else all-customers quote, else "no quote on file"); no re-rank; verifier checks quote number; offline tests | QUOTE-M2 |
 
 The 2026-11-04 cutover review below is historical.
 

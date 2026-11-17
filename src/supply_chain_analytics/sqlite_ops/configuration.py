@@ -33,6 +33,42 @@ def initialize_configured_database(settings: Settings) -> None:
             enable_wal(store, lease)
 
 
+UPGRADE_COMMAND = 'python -m supply_chain_analytics.sqlite_ops.configuration upgrade'
+
+
+def upgrade_configured_database(settings: Settings) -> bool:
+    """Explicit operator upgrade of existing storage; never run at startup.
+
+    Holds the worker lease (refused while the watcher runs), opens WAL or DELETE
+    storage without changing its journal mode, refuses foreign, unversioned,
+    newer, drifted or damaged databases, then applies the reviewed migrations in
+    one transaction. Returns False when the schema is already current.
+    """
+    from supply_chain_analytics.database import sqlite_storage as storage
+    from supply_chain_analytics.database.sqlite_schema import APPLICATION_ID, REVISION
+    from supply_chain_analytics.sqlite_ops.reliability import WorkerLease
+    store = configured_store(settings)
+    with WorkerLease(store) as lease:
+        db = storage._open(store.path, store.root, store.scratch_root, journal_mode=None)
+        try:
+            storage._require(db.execute('PRAGMA application_id').fetchone()[0] == APPLICATION_ID,
+                             'Foreign database identity')
+            current = db.execute('PRAGMA user_version').fetchone()[0]
+            storage._require(current > 0, 'Unversioned schema; explicit upgrade refused')
+            storage._require(db.execute('PRAGMA integrity_check').fetchall() == [('ok',)],
+                             'Database integrity check failed')
+            lease.assert_owned()
+            if current == REVISION:
+                db.execute('BEGIN')
+                storage._validate(db)
+                db.execute('COMMIT')
+                return False
+            storage._upgrade(db, REVISION)  # Validates the old revision; one transaction.
+            return True
+        finally:
+            db.close()
+
+
 def startup_error_message(error: Exception) -> str:
     """Safe operator guidance without paths, SQL, credentials or driver detail."""
     import sqlite3
@@ -43,6 +79,13 @@ def startup_error_message(error: Exception) -> str:
         return ('SQLite database or storage root is missing. Check SCA_SQLITE_PATH. '
                 'For first-time setup only, run: python -m supply_chain_analytics.sqlite_ops.configuration initialize. '
                 'If data previously existed, restore a verified backup into new storage.')
+    if 'schema version differs' in message:
+        # The same refusal covers older and newer revisions; only `upgrade` tells
+        # them apart, and it refuses a newer database without changing it.
+        return ('SQLite database schema revision is incompatible with this application. '
+                'If it was created by an older release: stop the watcher and dashboard, back up, then run: '
+                f'{UPGRADE_COMMAND}. If it is newer, use the matching application release. '
+                'Do not initialize over it.')
     if any(word in message for word in ('schema', 'migration', 'foreign database', 'integrity')):
         return ('SQLite database is incompatible or failed integrity validation. '
                 'Use a compatible database or restore a verified backup into new storage; do not initialize over it.')
@@ -57,13 +100,20 @@ def main() -> int:
     """Use the same configuration as watcher and dashboard; never read a URL."""
     import argparse
     import sys
-    parser = argparse.ArgumentParser(description='Explicit SQLite first-time setup and validation')
-    parser.add_argument('action', choices=('initialize', 'check'))
+    from supply_chain_analytics.database.sqlite_schema import REVISION
+    parser = argparse.ArgumentParser(description='Explicit SQLite first-time setup, upgrade and validation')
+    parser.add_argument('action', choices=('initialize', 'upgrade', 'check'))
     args = parser.parse_args()
     try:
         settings = Settings()
         if args.action == 'initialize':
             initialize_configured_database(settings)
+        elif args.action == 'upgrade':
+            if not upgrade_configured_database(settings):
+                print(f'SQLite schema already at revision {REVISION}; nothing to upgrade')
+                return 0
+            print(f'SQLite upgrade to revision {REVISION} successful')
+            return 0
         else:
             with configured_store(settings).transaction():
                 pass

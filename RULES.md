@@ -269,8 +269,10 @@ Never modify without explicit approval:
 - Generator seed.
 - Sample CSV.
 - Issue manifest.
+- Quotation generator `scripts/generate_carrier_quotations.py` (business logic) and its seed.
+- Sample quotation files in `data/quotes/sample/` and `quotation_issue_manifest.csv`.
 
-The issue manifest is a testing oracle only. Never ingest it as business data or load it into analytical tables, KPIs, or dashboards.
+The issue manifests (shipment and quotation) are testing oracles only. Never ingest them as business data or load them into analytical tables, KPIs, or dashboards.
 
 ## 19. Prohibited Approaches
 

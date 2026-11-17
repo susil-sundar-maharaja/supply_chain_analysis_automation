@@ -116,6 +116,27 @@ class Settings(BaseSettings):
         default=Path.home() / "SupplyChainAnalyticsScratch",
         validation_alias="ETL_SCRATCH_FOLDER",
     )
+    # Transporter quotation intake (PRD §10.5); folders separate from shipments.
+    quote_input_folder: Path = Field(
+        default=Path("data/quotes/inbox"), validation_alias="QUOTE_INPUT_FOLDER"
+    )
+    quote_archive_folder: Path = Field(
+        default=Path("data/quotes/archive"), validation_alias="QUOTE_ARCHIVE_FOLDER"
+    )
+    quote_rejected_folder: Path = Field(
+        default=Path("data/quotes/rejected"), validation_alias="QUOTE_REJECTED_FOLDER"
+    )
+    quote_max_file_size_bytes: int = Field(
+        default=10 * 1024 * 1024, ge=1, le=50 * 1024 * 1024,
+        validation_alias="QUOTE_MAX_FILE_SIZE_BYTES",
+    )
+    quote_max_uncompressed_bytes: int = Field(
+        default=64 * 1024 * 1024, ge=1, le=256 * 1024 * 1024,
+        validation_alias="QUOTE_MAX_UNCOMPRESSED_BYTES",
+    )
+    quote_max_data_rows: int = Field(
+        default=10_000, ge=1, le=100_000, validation_alias="QUOTE_MAX_DATA_ROWS"
+    )
 
     @field_validator("log_level")
     @classmethod
@@ -126,7 +147,8 @@ class Settings(BaseSettings):
         return normalized
 
     @field_validator(
-        "input_folder", "archive_folder", "rejected_folder", "log_folder", mode="after"
+        "input_folder", "archive_folder", "rejected_folder", "log_folder",
+        "quote_input_folder", "quote_archive_folder", "quote_rejected_folder", mode="after"
     )
     @classmethod
     def resolve_project_path(cls, value: Path) -> Path:
@@ -157,6 +179,7 @@ class Settings(BaseSettings):
         managed = (
             PROJECT_ROOT, self.input_folder, self.archive_folder, self.rejected_folder, self.log_folder,
             self.sqlite_root, self.sqlite_scratch_root, self.etl_scratch_folder,
+            self.quote_input_folder, self.quote_archive_folder, self.quote_rejected_folder,
         )
         if any(self.chatbot_audit_log_path.is_relative_to(folder) for folder in managed):
             raise ValueError("CHATBOT_AUDIT_LOG_PATH must be outside project and managed data folders")
@@ -168,6 +191,9 @@ class Settings(BaseSettings):
             "INPUT_FOLDER": self.input_folder,
             "ARCHIVE_FOLDER": self.archive_folder,
             "REJECTED_FOLDER": self.rejected_folder,
+            "QUOTE_INPUT_FOLDER": self.quote_input_folder,
+            "QUOTE_ARCHIVE_FOLDER": self.quote_archive_folder,
+            "QUOTE_REJECTED_FOLDER": self.quote_rejected_folder,
         }
         items = list(folders.items())
         for index, (left_name, left_path) in enumerate(items):

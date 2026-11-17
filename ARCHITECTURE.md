@@ -42,8 +42,8 @@ denominator business-policy question remain separate open gates. See README for
 current setup and BATCH_OPTIMIZATION_PLAN.md for verified results.
 
 
-**Current status (2026-11-16):** P0-CUTOVER and CHATBOT-M1 through CHATBOT-M5 are complete.
-The runtime agent harness (CHATBOT-M5H) was delivered as AGENT-M1 through AGENT-M8, followed by AGENT-M9 acceptance (former CHATBOT-M6) and audit fixes AGENT-FIX-P0 through P2D, all complete. No next milestone is approved. Normal live Groq dispatch remains disabled. The dated record below is historical.
+**Current status (2026-11-17):** P0-CUTOVER and CHATBOT-M1 through CHATBOT-M5 are complete.
+The runtime agent harness (CHATBOT-M5H) was delivered as AGENT-M1 through AGENT-M8, followed by AGENT-M9 acceptance (former CHATBOT-M6) and audit fixes AGENT-FIX-P0 through P2D, all complete. DASH-M1, QUOTE-M0 and QUOTE-M1 are complete (2026-11-17). Next milestone is QUOTE-M2, then QUOTE-M3 (PROJECT_ROADMAP.md). Normal live Groq dispatch remains disabled. The dated record below is historical.
 
 **Historical stage (2026-11-02):** documentation consolidation and authoritative roadmap alignment ([PROJECT_ROADMAP.md](PROJECT_ROADMAP.md)).
 P0 recovery preservation and supervised historical 100K audit Trial 2 were complete (PASS, 431.37s, peak memory 929 MB, swap 0).
@@ -76,6 +76,9 @@ This document describes how technical components connect, where data is owned, a
 - **COMPLETE:** AGENT-M1..AGENT-M8 runtime agent harness (CHATBOT-M5H; PRD §16.2–§16.5).
 - **COMPLETE:** AGENT-M9 security, accuracy, performance, integration & acceptance (former CHATBOT-M6).
 - **COMPLETE:** AGENT-FIX-P0..P2D audit fixes and hardening (live harness path, transport pinning, entity scope, typed planner outcome, tracing guard, audit sink, question-part coverage, argument validation, relative-period anchor). Final regression 1153 tests: 1152 passed, 1 Windows skip.
+- **COMPLETE:** DASH-M1 monthly freight spend chart on the Delivery and Freight page (PRD §15).
+- **COMPLETE:** QUOTE-M0 quotation docs review and QUOTE-M1 synthetic quotation generator (`scripts/generate_carrier_quotations.py`, sample files in `data/quotes/sample/`; PRD §10.5).
+- **PLANNED:** QUOTE-M2..M3 transporter quotation intake (`data/quotes/inbox`, `.xlsx`, SQLite revision 2 `carrier_quotes`) and quoted rate in carrier answers (PRD §10.5, §16.3).
 - **VERIFIED:** M10 local hardening, performance, monthly demo, and documentation; operational acceptance remains open.
 - **DEFERRED:** Google Meet screen-sharing rehearsal; not tested.
 
@@ -190,6 +193,20 @@ flowchart TD
 
 Repeated notifications for an active path are collapsed while queued. Repository uniqueness and checksum identity provide the durable concurrency boundary.
 
+### 7.1 Transporter quotation intake (QUOTE-M2, 2026-11-17; PRD §10.5)
+
+A second, separate intake channel handles `.xlsx` quotations from `data/quotes/inbox` to `data/quotes/archive` or `data/quotes/rejected`. Code lives in `src/supply_chain_analytics/quotes/`:
+
+- `workbook.py` reads one workbook directly with `openpyxl` (read-only, no persisted CSV) and raises whole-file rejects (unreadable, encrypted, macro, size caps, multiple sheets, header mismatch, too many rows, no data rows).
+- `validation.py` and `update_rule.py` are pure: row validation against known carriers, customers and shipment locations, and the update rule `decide(valid_rows, current_by_key)`; they read no database and no clock.
+- `repository.py` persists to the five quotation tables; each file is applied in one `BEGIN IMMEDIATE` transaction guarded by a SQLite authorizer that allows writes to quote tables only.
+- `intake.py` (`QuoteIntakeService`) reuses the shipment file-safety, checksum and content-addressed archive pipeline (`IngestionService` seam) and overrides only file validation (`.xlsx` only, size limit). Runs are `RECEIVED` after archiving and `APPLIED`, `DUPLICATE`, `REJECTED` or `IGNORED` when final; a crash or busy database leaves `RECEIVED` and the next sweep re-applies.
+- `cli.py` provides `run-once` (takes the worker lease) and a read-only `status`.
+
+Watcher integration: `FolderWatcher` optionally takes a quote service, schedules the quote inbox non-recursively on the same observer, and handles quote paths on the same single worker thread, never handing them to the shipment pipeline. Startup posts a quote sweep (re-apply `RECEIVED` runs, then rescan the inbox) and `tick()` repeats it every `quote_sweep_seconds` (30). A quote failure is logged and never stops shipment intake; unsafe quote folders disable quotes only. The quote service shares the pipeline worker's database lease.
+
+Boundary: quote code writes only the quotation tables. It never writes shipments, shipment `quarantined_records`, `ingestion_runs`, checkpoints or KPI inputs, and no KPI or dashboard formula reads quote tables in QUOTE-M2.
+
 ## 8. File Lifecycle and Ingestion States
 
 - `data/inbox/`: temporary ownership while a receipt is being stabilized or remains recoverable.
@@ -206,8 +223,9 @@ Current states are:
 ## 9. Permanent SQLite storage and legacy PostgreSQL
 
 Current permanent storage uses private local `application.sqlite`, twelve business
-tables, six operational tables and four views, with separate disposable ETL scratch.
-`database/sqlite_schema.py` freezes revision 1 DDL/digests;
+tables, six operational tables, (from schema revision 2, QUOTE-M2) five quotation tables
+(`quote_files`, `quote_intake_runs`, `carrier_quotes`, `carrier_quote_history`, `quote_quarantine`) and four views, with separate disposable ETL scratch.
+`database/sqlite_schema.py` freezes revision 1 DDL/digests and defines revision 2 (additive; rev-1 DDL digest unchanged);
 `database/sqlite_storage.py` guards schema identity, version/history, drift, FKs,
 paths and permissions. Physical tables/views are unqualified; PostgreSQL schema
 prefixes do not apply. Explicit operator migrations alone change schema. Source
@@ -217,7 +235,7 @@ text, and decimals use reviewed scaled-integer codecs.
 Worker connections require WAL/FULL and bounded waits. Guarded analytics uses
 read-only snapshots. Backups use the SQLite backup API, audit archives/checkpoints,
 and restore exclusively into new private storage; raw archives remain separate.
-There is no implicit replacement, startup upgrade, dual write or automatic transfer.
+There is no implicit replacement, startup upgrade, dual write or automatic transfer. A revision-1 database is moved to revision 2 only by the explicit `sqlite_ops.configuration upgrade` command (one transaction, worker lease required). Backups include the quotation tables; a revision-1 backup is refused by revision-2 code. Because revision 2 changes `database/sqlite_schema.py` and `config/settings.py`, the native M4 logic digest changed; native checkpoints created before revision 2 no longer validate.
 
 ### Legacy PostgreSQL schema baseline — still retained
 
@@ -428,6 +446,7 @@ data/
   archive/               immutable accepted raw files
   rejected/              rejected files and reason sidecars
   sample/                protected synthetic dataset and test oracle
+  quotes/                quotation intake: inbox/, archive/, rejected/; sample/ is protected test data
 migrations/              retained legacy PostgreSQL Alembic revisions
 scripts/                 protected dataset generator and utilities
 src/supply_chain_analytics/
@@ -438,6 +457,7 @@ src/supply_chain_analytics/
   database/              permanent SQLite revision/storage guards; legacy metadata/connection
   etl/                   implemented M4 parsing, validation, DQ, reconciliation, and handoff
   ingestion/             implemented M3 folder ingestion
+  quotes/                implemented QUOTE-M2 quotation intake (workbook, validation, update rule, repository, CLI)
   loading/               shared relational mapping and retained legacy PostgreSQL loading
   kpi/                   implemented M6 KPI service and query contracts
   orchestration/         shared/legacy M9 bounded worker contracts
@@ -449,6 +469,7 @@ tests/                   SQLite/storage, offline unit/consumer and retained lega
 ## 20. Component Boundaries and Non-Responsibilities
 
 - **Folder watcher:** Enqueues candidate paths and passes persisted run IDs to M9; it must not perform business validation or database loading.
+- **Quote intake (`quotes/`):** Reads quotation workbooks and writes only the quotation tables; it must not write shipment records, shipment quarantine, ingestion runs, checkpoints or KPIs.
 - **IngestionService:** Owns file-level intake; it must not parse business rows or calculate KPIs.
 - **IngestionRepository:** Persists receipt metadata; it must not write analytics business records.
 - **ETL/DQ:** Produces accepted and quarantined results; it must not render UI, call AI, or silently invent data.

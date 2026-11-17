@@ -89,7 +89,11 @@ def status_error(code, retry_after=None):
 @pytest.fixture
 def application(context, monkeypatch):
     store, settings = context
+    quotes = store.root.parent/'quotes'  # private quote folders; never the project data/quotes
+    quotes.mkdir(mode=0o700)
     settings = settings.model_copy(update=dict(application_backend='sqlite', sqlite_path=store.path,
+        quote_input_folder=quotes/'inbox', quote_archive_folder=quotes/'archive',
+        quote_rejected_folder=quotes/'rejected',
         sqlite_root=store.root, sqlite_scratch_root=store.scratch_root, sqlite_journal_mode='WAL',
         file_stability_interval_seconds=.001, file_stability_required_checks=2,
         file_stability_timeout_seconds=2, folder_watcher_use_polling=True,

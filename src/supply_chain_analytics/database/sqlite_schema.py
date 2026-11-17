@@ -1,15 +1,24 @@
-"""Immutable permanent SQLite revision 1.
+"""Immutable permanent SQLite revisions 1 and 2.
 
 Business DDL and views are copied from the reviewed S2 prototype, with only
 prototype_runs foreign keys redirected to ingestion_runs. Keep historical SQL
 immutable: future changes require a new numbered migration, never edits to v1.
 PostgreSQL schema and migration history remain independent and unchanged.
+
+Revision 2 (QUOTE-M2) only adds the transporter quotation tables and indexes
+(PRD §10.5). It never alters revision-1 objects and adds no triggers, because
+drift validation compares exact CREATE TABLE/INDEX/VIEW text.
 """
-REVISION = 1
+REVISION = 2
 APPLICATION_ID = 0x53434131
 OPERATIONAL_TABLES = (
     'ingestion_files', 'ingestion_runs', 'etl_checkpoints',
     'quarantined_records', 'data_quality_events', 'ai_insight_generations',
+)
+# Quote tables are written only by quote intake; deliberately not OPERATIONAL_TABLES.
+QUOTE_TABLES = (
+    'quote_files', 'quote_intake_runs', 'carrier_quotes',
+    'carrier_quote_history', 'quote_quarantine',
 )
 MIGRATIONS = {1: (
     """CREATE TABLE schema_migrations (
@@ -389,3 +398,75 @@ CHECK(safe_error_code IS NULL OR safe_error_code IN ('LEASE_EXPIRED','AUTHENTICA
     JOIN products AS p ON p.product_id = ol.product_id
     JOIN vehicles AS v ON v.vehicle_id = s.vehicle_id""",
 )}
+
+_UTC_NOW = "(strftime('%Y-%m-%dT%H:%M:%f','now') || '000Z')"
+# Shared by current and history rows. Rates are fixed-scale-4 INR integers.
+_QUOTE_COLUMNS = f"""carrier_id TEXT NOT NULL REFERENCES carriers(carrier_id) CHECK (length(trim(carrier_id)) > 0),
+customer_id TEXT REFERENCES customers(customer_id) CHECK (customer_id IS NULL OR (length(trim(customer_id)) > 0 AND customer_id <> '*')),
+customer_key TEXT NOT NULL CHECK (customer_key = coalesce(customer_id, '*')),
+origin TEXT NOT NULL CHECK (length(origin) > 0 AND origin = trim(origin)),
+destination TEXT NOT NULL CHECK (length(destination) > 0 AND destination = trim(destination)),
+rate_per_kg_inr INTEGER NOT NULL CHECK (typeof(rate_per_kg_inr) = 'integer' AND rate_per_kg_inr > 0 AND rate_per_kg_inr < 100000000000000),
+extra_charges_per_kg_inr INTEGER NOT NULL CHECK (typeof(extra_charges_per_kg_inr) = 'integer' AND extra_charges_per_kg_inr >= 0 AND extra_charges_per_kg_inr < 100000000000000),
+extra_charges_note TEXT CHECK (extra_charges_note IS NULL OR length(extra_charges_note) <= 500),
+quote_date TEXT NOT NULL CHECK (poc_valid_date(quote_date) = 1),
+intake_run_id TEXT NOT NULL CHECK (poc_valid_uuid(intake_run_id) = 1),
+source_file_sha256 TEXT NOT NULL CHECK (sca_sha256(source_file_sha256, 0) = 1),
+source_row_number INTEGER NOT NULL CHECK (source_row_number >= 2),
+accepted_at TEXT NOT NULL DEFAULT {_UTC_NOW} CHECK (sca_valid_utc(accepted_at) = 1)"""
+# Run, file and checksum provenance must agree (composite FK, declarative).
+_QUOTE_PROVENANCE = 'FOREIGN KEY (intake_run_id, source_file_sha256) REFERENCES quote_intake_runs(intake_run_id, checksum_sha256)'
+_COUNTS = ('source_row_count', 'blank_row_count', 'duplicate_row_count', 'quarantined_row_count',
+           'current_row_count', 'file_history_row_count', 'replaced_row_count', 'noop_row_count')
+MIGRATIONS[2] = (
+    f"""CREATE TABLE quote_files (file_id TEXT NOT NULL PRIMARY KEY CHECK (poc_valid_uuid(file_id) = 1),
+checksum_sha256 TEXT NOT NULL UNIQUE CHECK (sca_sha256(checksum_sha256, 0) = 1),
+original_filename TEXT NOT NULL CHECK (length(trim(original_filename)) > 0),
+archived_path TEXT NOT NULL CHECK (length(trim(archived_path)) > 0),
+file_size_bytes INTEGER NOT NULL CHECK (file_size_bytes > 0),
+created_at TEXT NOT NULL DEFAULT {_UTC_NOW} CHECK (sca_valid_utc(created_at) = 1),
+UNIQUE (file_id, checksum_sha256)) STRICT""",
+    f"""CREATE TABLE quote_intake_runs (intake_run_id TEXT NOT NULL PRIMARY KEY CHECK (poc_valid_uuid(intake_run_id) = 1),
+file_id TEXT CHECK (file_id IS NULL OR poc_valid_uuid(file_id) = 1),
+checksum_sha256 TEXT CHECK (checksum_sha256 IS NULL OR sca_sha256(checksum_sha256, 0) = 1),
+source_identifier TEXT NOT NULL CHECK (length(trim(source_identifier)) > 0),
+original_filename TEXT NOT NULL CHECK (length(trim(original_filename)) > 0),
+status TEXT NOT NULL CHECK (status IN ('RECEIVED','APPLIED','DUPLICATE','REJECTED','FAILED')),
+received_at TEXT NOT NULL DEFAULT {_UTC_NOW} CHECK (sca_valid_utc(received_at) = 1),
+completed_at TEXT CHECK (completed_at IS NULL OR sca_valid_utc(completed_at) = 1),
+{chr(10).join(f'{name} INTEGER CHECK ({name} IS NULL OR {name} >= 0),' for name in _COUNTS)}
+failure_code TEXT CHECK (failure_code IS NULL OR (length(failure_code) > 0 AND failure_code = upper(failure_code))),
+failure_message TEXT CHECK (failure_message IS NULL OR length(trim(failure_message)) > 0),
+CHECK ((file_id IS NULL) = (checksum_sha256 IS NULL)),
+CHECK (status <> 'APPLIED' OR (file_id IS NOT NULL AND completed_at IS NOT NULL
+    AND {' AND '.join(f'{name} IS NOT NULL' for name in _COUNTS)}
+    AND source_row_count = blank_row_count + duplicate_row_count + quarantined_row_count
+        + current_row_count + file_history_row_count + noop_row_count)),
+FOREIGN KEY (file_id, checksum_sha256) REFERENCES quote_files(file_id, checksum_sha256),
+UNIQUE (intake_run_id, checksum_sha256)) STRICT""",
+    """CREATE UNIQUE INDEX ux_quote_runs_applied ON quote_intake_runs(checksum_sha256) WHERE status = 'APPLIED'""",
+    """CREATE INDEX ix_quote_runs_source ON quote_intake_runs(source_identifier)""",
+    """CREATE INDEX ix_quote_runs_unresolved ON quote_intake_runs(received_at) WHERE completed_at IS NULL""",
+    f"""CREATE TABLE carrier_quotes ({_QUOTE_COLUMNS},
+{_QUOTE_PROVENANCE},
+PRIMARY KEY (carrier_id, customer_key, origin, destination)) STRICT""",
+    """CREATE INDEX ix_carrier_quotes_run ON carrier_quotes(intake_run_id)""",
+    f"""CREATE TABLE carrier_quote_history (history_id INTEGER PRIMARY KEY AUTOINCREMENT,
+{_QUOTE_COLUMNS},
+history_reason TEXT NOT NULL CHECK (history_reason IN ('REPLACED','OLDER_IN_FILE')),
+archived_by_run_id TEXT NOT NULL REFERENCES quote_intake_runs(intake_run_id) CHECK (poc_valid_uuid(archived_by_run_id) = 1),
+archived_at TEXT NOT NULL DEFAULT {_UTC_NOW} CHECK (sca_valid_utc(archived_at) = 1),
+{_QUOTE_PROVENANCE},
+CHECK (history_reason <> 'OLDER_IN_FILE' OR intake_run_id = archived_by_run_id)) STRICT""",
+    """CREATE INDEX ix_quote_history_key ON carrier_quote_history(carrier_id, customer_key, origin, destination, quote_date)""",
+    """CREATE INDEX ix_quote_history_archived_by ON carrier_quote_history(archived_by_run_id)""",
+    f"""CREATE TABLE quote_quarantine (quarantine_id INTEGER PRIMARY KEY AUTOINCREMENT,
+intake_run_id TEXT NOT NULL REFERENCES quote_intake_runs(intake_run_id) CHECK (poc_valid_uuid(intake_run_id) = 1),
+source_row_number INTEGER NOT NULL CHECK (source_row_number >= 2),
+business_key TEXT CHECK (business_key IS NULL OR length(trim(business_key)) > 0),
+raw_record TEXT NOT NULL CHECK (json_valid(raw_record) AND length(raw_record) <= 8192),
+reason_code TEXT NOT NULL CHECK (length(reason_code) > 0 AND reason_code = upper(reason_code)),
+reason_message TEXT NOT NULL CHECK (length(trim(reason_message)) > 0),
+created_at TEXT NOT NULL DEFAULT {_UTC_NOW} CHECK (sca_valid_utc(created_at) = 1),
+UNIQUE (intake_run_id, source_row_number)) STRICT""",
+)

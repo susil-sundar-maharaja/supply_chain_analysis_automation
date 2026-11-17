@@ -16,7 +16,7 @@ crash/recovery remain open. S6-O1 is closed.
 
 P0-CUTOVER is complete (live cutover advisor PASS; 56 smoke and 12 integration
 tests). CHATBOT-M1 through CHATBOT-M5 are complete (retained advisor PASS across all stages).
-Chatbot status (2026-11-16): P0-CUTOVER, CHATBOT-M1..M5, AGENT-M1..M9 (CHATBOT-M5H + former M6) and AGENT-FIX-P0, P1, P1B, P2A, P2B, P2C, P2D are complete. No next milestone is approved. Normal live Groq dispatch remains disabled. Requirements: PRD §16.2–§16.5. The 15 GiB cutover
+Chatbot status (2026-11-17): P0-CUTOVER, CHATBOT-M1..M5, AGENT-M1..M9 (CHATBOT-M5H + former M6) and AGENT-FIX-P0, P1, P1B, P2A, P2B, P2C, P2D are complete. DASH-M1 (monthly freight spend chart) and QUOTE-M1 (synthetic quotation generator, done before QUOTE-M0 at operator request) are complete (2026-11-17); QUOTE-M0 quotation docs review is complete (2026-11-17). Next milestone is QUOTE-M2 (quotation intake; critical-architect design first), then QUOTE-M3 (PRD §10.5, §16.3; see PROJECT_ROADMAP.md). Normal live Groq dispatch remains disabled. Requirements: PRD §16.2–§16.5. The 15 GiB cutover
 admission policy applies to future cutover operations, not normal startup.
 The Code Improvement Advisor review protocol is active
 in `CODE_IMPROVEMENT_ADVISOR.md`.
@@ -155,6 +155,31 @@ validated snapshot per render, bypassing legacy PostgreSQL TTL caches; **Refresh
 shows newly committed state. Dashboard reads never ingest the raw CSV or calculate
 independent business formulas.
 
+### Schema upgrade and transporter quotation intake (QUOTE-M2)
+
+A database created before QUOTE-M2 is at schema revision 1 and is refused by this release until you upgrade it explicitly (never done at startup). Stop the watcher and dashboard, take a backup, then run once:
+
+```sh
+.venv/bin/python -m supply_chain_analytics.sqlite_ops.configuration upgrade
+```
+
+It applies revision 2 (five quotation tables) in one transaction, preserves existing rows, is refused while another worker holds the database, and reports "nothing to upgrade" when already current. A new database from `initialize` is already at revision 2.
+
+Quotations are `.xlsx` files (one sheet, PRD §10.5) dropped into `data/quotes/inbox`; the folder watcher processes them (startup scan plus a 30-second sweep) and files move to `data/quotes/archive` or `data/quotes/rejected` with a `.reason.json` sidecar. Before first use make the quote parent folder not group-writable (the folder safety check refuses it otherwise):
+
+```sh
+chmod 755 data/quotes
+```
+
+With the watcher stopped you can process the inbox by hand or inspect results (both refuse to create or upgrade a database):
+
+```sh
+.venv/bin/python -m supply_chain_analytics.quotes.cli run-once
+.venv/bin/python -m supply_chain_analytics.quotes.cli status [--limit N]
+```
+
+`run-once` exits 0 when every file reached a final state, 1 when something is left for retry, 2 when startup was refused (for example the watcher holds the database). `status` is read-only, needs no lease and may run while the watcher runs; it is the only place quarantined quote rows are shown (there is no quote dashboard page). Settings are `QUOTE_*` in `.env.example`.
+
 ### Permanent history and monthly intake — implemented
 
 The durable database is permanent business/operational storage; scratch is a
@@ -244,7 +269,7 @@ default, explicit ceilings of 100,000 aggregate rows and 1,800 seconds per child
 64-KiB records, no separate OS memory cap) and the >128 mocked-boundary caveat are
 documented in `src/supply_chain_analytics/recovery/README.md`. The current native
 logic digest is
-`cd6f8d3d1dcb72ebeb5cb100eff5001f0830ac623315710865218a7b412776d3`.
+`9f6b33802211ef2ebc0f20afcaf196d1bf8f0aaf16f6fab29264a13327e14ff1` (changed by schema revision 2, QUOTE-M2). Native checkpoints created before revision 2 are invalidated by this change; to continue past them, reprocess from the immutable raw archives into a fresh revision-2 database.
 
 **Explicit historical audit limits (isolated P0 compatibility stage).** Use
 `historical_v1.historical_audit_policy(max_source_rows=approved_rows,

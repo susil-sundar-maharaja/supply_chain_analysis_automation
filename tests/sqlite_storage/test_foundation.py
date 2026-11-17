@@ -57,7 +57,8 @@ def test_complete_schema_versions_settings_and_reopen(location):
     assert not params['scratch_root'].exists()
     with closing(storage.open_database(path, **params)) as db:
         names = {row[0] for row in db.execute("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'")}
-        assert names == set(BUSINESS_TABLES) | set(schema.OPERATIONAL_TABLES) | {'schema_migrations'}
+        assert names == (set(BUSINESS_TABLES) | set(schema.OPERATIONAL_TABLES) | set(schema.QUOTE_TABLES)
+                         | {'schema_migrations'})
         assert {row[0] for row in db.execute("SELECT name FROM sqlite_schema WHERE type='view'")} == set(ANALYTICAL_VIEWS)
         assert db.execute('PRAGMA user_version').fetchone() == (schema.REVISION,)
         assert db.execute('PRAGMA application_id').fetchone() == (schema.APPLICATION_ID,)
@@ -96,7 +97,7 @@ def test_initialize_never_replaces_and_upgrade_preserves_rows(location):
     storage.upgrade_database(path, **params)
     with closing(storage.open_database(path, **params)) as db:
         assert db.execute('SELECT ingestion_run_id FROM ingestion_runs').fetchone() == (identifier,)
-    for target in (0, 2, -1, True):
+    for target in (0, 1, 3, -1, True):
         with pytest.raises(storage.SQLiteStorageError, match='Unsupported target'):
             storage.upgrade_database(path, target=target, **params)
 
@@ -318,30 +319,30 @@ def test_registered_upgrade_path_preserves_data_and_is_explicit(location, monkey
     path, params = initialize(location)
     with closing(storage.open_database(path, **params)) as db:
         identifier = run(db)
-    # Simulates a future reviewed migration; no revision 2 ships in production.
-    monkeypatch.setitem(schema.MIGRATIONS, 2, ('CREATE INDEX ix_test_upgrade ON ingestion_runs(original_filename)',))
-    monkeypatch.setattr(storage, 'REVISION', 2)
+    # Simulates a future reviewed migration; no revision 3 ships in production.
+    monkeypatch.setitem(schema.MIGRATIONS, 3, ('CREATE INDEX ix_test_upgrade ON ingestion_runs(original_filename)',))
+    monkeypatch.setattr(storage, 'REVISION', 3)
     with pytest.raises(storage.SQLiteStorageError, match='explicit reviewed upgrade'):
         storage.open_database(path, **params)
-    storage.upgrade_database(path, target=2, **params)
+    storage.upgrade_database(path, target=3, **params)
     with closing(storage.open_database(path, **params)) as db:
-        assert db.execute('PRAGMA user_version').fetchone() == (2,)
+        assert db.execute('PRAGMA user_version').fetchone() == (3,)
         assert db.execute('SELECT ingestion_run_id FROM ingestion_runs').fetchone() == (identifier,)
-        assert db.execute('SELECT count(*) FROM schema_migrations').fetchone() == (2,)
-    storage.upgrade_database(path, target=2, **params)
+        assert db.execute('SELECT count(*) FROM schema_migrations').fetchone() == (3,)
+    storage.upgrade_database(path, target=3, **params)
 
 
 def test_registered_upgrade_failure_rolls_back_existing_data_and_schema(location, monkeypatch):
     path, params = initialize(location)
     with closing(storage.open_database(path, **params)) as db:
         identifier = run(db)
-    monkeypatch.setitem(schema.MIGRATIONS, 2, (
+    monkeypatch.setitem(schema.MIGRATIONS, 3, (
         'CREATE INDEX ix_failed_upgrade ON ingestion_runs(original_filename)', 'INVALID SQL'))
-    monkeypatch.setattr(storage, 'REVISION', 2)
+    monkeypatch.setattr(storage, 'REVISION', 3)
     with pytest.raises(sqlite3.OperationalError):
-        storage.upgrade_database(path, target=2, **params)
-    monkeypatch.setattr(storage, 'REVISION', 1)
+        storage.upgrade_database(path, target=3, **params)
+    monkeypatch.setattr(storage, 'REVISION', 2)
     with closing(storage.open_database(path, **params)) as db:
         assert db.execute('SELECT ingestion_run_id FROM ingestion_runs').fetchone() == (identifier,)
-        assert db.execute('PRAGMA user_version').fetchone() == (1,)
+        assert db.execute('PRAGMA user_version').fetchone() == (2,)
         assert db.execute("SELECT name FROM sqlite_schema WHERE name='ix_failed_upgrade'").fetchall() == []

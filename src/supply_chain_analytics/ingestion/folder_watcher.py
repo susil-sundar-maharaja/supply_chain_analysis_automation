@@ -8,6 +8,7 @@ from pathlib import Path
 from queue import Full, Queue
 import signal
 from threading import Event, Lock, Thread
+import time
 from typing import Any, TYPE_CHECKING
 
 from watchdog.events import FileSystemEvent, FileSystemEventHandler
@@ -27,6 +28,7 @@ if TYPE_CHECKING:
 
 LOGGER = logging.getLogger(__name__)
 _STOP = object()
+_QUOTE_SWEEP = object()  # re-apply RECEIVED quote runs, then rescan the quote inbox
 
 
 class CandidateEventHandler(FileSystemEventHandler):
@@ -59,10 +61,21 @@ class FolderWatcher:
         observer: BaseObserver | None = None,
         queue_size: int = 1024,
         pipeline_worker: PipelineWorker | None = None,
+        quote_service: Any | None = None,
+        quote_sweep_seconds: float = 30.0,
+        clock: Any = time.monotonic,
     ) -> None:
         self.settings = settings
         self.service = service
         self.pipeline_worker = pipeline_worker
+        # Optional QUOTE-M2 quotation intake on this same ingestion thread. Quote
+        # runs are never handed to the shipment pipeline, and a quote failure is
+        # logged without stopping shipment intake.
+        self.quote_service = quote_service
+        self.quote_sweep_seconds = quote_sweep_seconds
+        self._clock = clock
+        self._last_quote_sweep: float | None = None
+        self._quote_sweep_queued = False
         self.observer = observer or create_observer(settings)
         self.queue: Queue[Path | object] = Queue(maxsize=queue_size)
         self._active_paths: set[str] = set()
@@ -101,6 +114,7 @@ class FolderWatcher:
             self.observer.schedule(
                 handler, str(self.settings.input_folder), recursive=False
             )
+            self._start_quotes(handler)
             self._worker.start()
             self.observer.start()
             self._started = True
@@ -110,6 +124,9 @@ class FolderWatcher:
             for candidate in self.settings.input_folder.iterdir():
                 if candidate.is_file() or candidate.is_symlink():
                     self.enqueue(candidate)
+            if self.quote_service is not None:
+                self._last_quote_sweep = self._clock()
+                self.request_quote_sweep()
         except Exception:
             if self._started:
                 self.stop()
@@ -132,13 +149,101 @@ class FolderWatcher:
             self.pipeline_worker.stop()
         self._started = False
 
+    def _start_quotes(self, handler: CandidateEventHandler) -> None:
+        """Prepare and watch the quote inbox; on failure disable quotes, never shipments."""
+        if self.quote_service is None:
+            return
+        try:
+            self.quote_service.ensure_directories()
+            self.observer.schedule(
+                handler, str(self.settings.quote_input_folder), recursive=False
+            )
+        except Exception as exc:
+            LOGGER.error(
+                "stage=quote source=quote outcome=disabled failure_code=%s "
+                "message=quote folders are unavailable or not private; shipment intake continues",
+                getattr(exc, "code", "QUOTE_STARTUP_FAILED"),
+                extra={"run_id": "-"},
+            )
+            self.quote_service = None
+
+    def request_quote_sweep(self) -> bool:
+        if self.quote_service is None or self._quote_sweep_queued:
+            return False
+        self._quote_sweep_queued = True
+        try:
+            self.queue.put_nowait(_QUOTE_SWEEP)
+            return True
+        except Full:
+            self._quote_sweep_queued = False
+            return False
+
+    def tick(self) -> None:
+        """Called by the main loop; posts a quote sweep every quote_sweep_seconds."""
+        if self.quote_service is None or not self._started:
+            return
+        current = self._clock()
+        if self._last_quote_sweep is None or current - self._last_quote_sweep >= self.quote_sweep_seconds:
+            self._last_quote_sweep = current
+            self.request_quote_sweep()
+
+    def _is_quote_path(self, path: Path) -> bool:
+        if self.quote_service is None:
+            return False
+        # Resolve only the directory: a link in the quote inbox stays a quote candidate
+        # (and is rejected there), never a shipment candidate.
+        return path.parent.resolve(strict=False) == self.settings.quote_input_folder.resolve(strict=False)
+
+    def _process_quote(self, path: Path) -> None:
+        try:
+            self.quote_service.process_and_apply(path)
+        except Exception as exc:
+            LOGGER.error(
+                "stage=quote source=quote filename=%s outcome=failed failure_code=%s",
+                path.name,
+                getattr(exc, "code", "UNEXPECTED_ERROR"),
+                extra={"run_id": "-"},
+            )
+
+    def _sweep_quotes(self) -> None:
+        self._quote_sweep_queued = False
+        try:
+            self.quote_service.apply_pending()
+        except Exception as exc:
+            LOGGER.error(
+                "stage=quote source=quote outcome=sweep_failed failure_code=%s",
+                getattr(exc, "code", "UNEXPECTED_ERROR"),
+                extra={"run_id": "-"},
+            )
+        try:
+            candidates = sorted(
+                (p for p in self.settings.quote_input_folder.iterdir()
+                 if p.is_file() or p.is_symlink()),
+                key=lambda p: (p.lstat().st_mtime_ns, p.name),
+            )
+        except OSError:
+            LOGGER.error(
+                "stage=quote source=quote outcome=scan_failed failure_code=QUOTE_INBOX_UNREADABLE",
+                extra={"run_id": "-"},
+            )
+            return
+        for candidate in candidates:
+            self._process_quote(candidate)
+
     def _work(self) -> None:
         while True:
             item = self.queue.get()
             try:
                 if item is _STOP:
                     return
+                if item is _QUOTE_SWEEP:
+                    if self.quote_service is not None:
+                        self._sweep_quotes()
+                    continue
                 path = Path(item)
+                if self._is_quote_path(path):
+                    self._process_quote(path)  # never enqueued to the pipeline
+                    continue
                 try:
                     result = self.service.process(path)
                     if (self.pipeline_worker is not None
@@ -163,7 +268,7 @@ class FolderWatcher:
                         extra={"run_id": "-"},
                     )
             finally:
-                if item is not _STOP:
+                if item is not _STOP and item is not _QUOTE_SWEEP:
                     key = os.path.normcase(
                         str(Path(item).resolve(strict=False))
                     )
@@ -190,10 +295,18 @@ def create_watcher(settings: Settings) -> tuple[FolderWatcher, Any]:
     from supply_chain_analytics.sqlite_ops.orchestration import SQLitePipelineWorker
     from supply_chain_analytics.sqlite_ops.ingestion import SQLiteIngestionRepository
     from supply_chain_analytics.sqlite_ops.intake import SQLiteIngestionService
+    from supply_chain_analytics.sqlite_ops.reliability import LeasedStore
+    from supply_chain_analytics.quotes.intake import QuoteIntakeService
+    from supply_chain_analytics.quotes.repository import QuoteRepository
     worker = SQLitePipelineWorker(configured_store(settings), settings)
+    # Quotes share the watcher's lease; apply waits up to 5 s for an M5 writer, else
+    # the run stays RECEIVED and the periodic sweep retries it.
+    quote_store = LeasedStore(worker.store.path, worker.store.root, worker.store.scratch_root,
+                              'WAL', 5000, worker.owner.lease)
     return FolderWatcher(settings,
         SQLiteIngestionService(settings, SQLiteIngestionRepository(worker.store)),
-        pipeline_worker=worker), None
+        pipeline_worker=worker,
+        quote_service=QuoteIntakeService(settings, QuoteRepository(quote_store))), None
 
 
 def _run() -> int:
@@ -215,6 +328,7 @@ def _run() -> int:
             extra={"run_id": "-"},
         )
         while not stop_requested.wait(0.5):
+            watcher.tick()
             if watcher.pipeline_worker is not None and not watcher.pipeline_worker.is_alive:
                 raise WorkerUnavailable("M9-A2 worker stopped; ingestion watcher is shutting down")
     except KeyboardInterrupt:
