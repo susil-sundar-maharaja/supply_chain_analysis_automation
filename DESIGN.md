@@ -1,6 +1,6 @@
 # Dashboard Design System
 
-This document specifies the M7 Streamlit dashboard's visual and interaction system, including the M8 AI Insights page. The existing AI Insights experience is a filter form with manual generation and saved findings. Authoritative project status and roadmap are maintained in [PROJECT_ROADMAP.md](PROJECT_ROADMAP.md). CHATBOT-M1 through CHATBOT-M5 are completed. The runtime agent harness is planned across AGENT-M1..AGENT-M8 (PRD §16.2–§16.5). This documentation alignment does not authorize UI implementation, custom CSS, dependencies, or unapproved provider calls.
+This document specifies the M7 Streamlit dashboard's visual and interaction system, including the M8 AI Insights page. The existing AI Insights experience is a filter form with manual generation and saved findings. Authoritative project status and roadmap are maintained in PROJECT_ROADMAP.md. CHATBOT-M1 through CHATBOT-M5 are completed. The runtime agent harness is planned across AGENT-M1..AGENT-M8 (PRD §16.2–§16.5). This documentation alignment does not authorize UI implementation, custom CSS, dependencies, or unapproved provider calls.
 
 ## 1. Design Goals
 
@@ -231,7 +231,7 @@ focus, labeled controls, screen-readable status and readable horizontally scroll
 tables. No cross-session transcript or context reuse. These behaviors require
 future mocked UI/interaction verification; they are not current acceptance claims.
 Detailed contracts and milestone coverage remain in the
-[chatbot plan](AI_ANALYTICS_CHATBOT_PLAN.md).
+chatbot plan.
 
 ## 17. Empty States
 

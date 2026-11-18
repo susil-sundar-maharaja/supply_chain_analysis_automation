@@ -5,10 +5,8 @@ folder intake → immutable raw archive → bounded ETL/DQ → atomic loading of
 business tables → twenty KPIs → eight Streamlit pages → optional Groq insights
 and saved generation history. Unsafe rows are quarantined with evidence.
 
-The [Authoritative Project Roadmap](PROJECT_ROADMAP.md) defines current project status,
-milestone baselines, and execution sequence. The [PRD](B2B_Manufacturing_Supply_Chain_Automation_PRD.md),
-[architecture](ARCHITECTURE.md), [rules](RULES.md), [dashboard design](DESIGN.md)
-and [current milestone results](BATCH_OPTIMIZATION_PLAN.md) define system contracts.
+The [PRD](B2B_Manufacturing_Supply_Chain_Automation_PRD.md), [architecture](ARCHITECTURE.md)
+and [dashboard design](DESIGN.md) define system contracts.
 M1–M10 historical PostgreSQL results are retained below. S5-F2 makes SQLite the
 local application default (baseline `eb9da9d`). Legacy S6 records 100K output
 verification but partial acceptance; full processor replay and unfinished-boundary
@@ -18,8 +16,6 @@ P0-CUTOVER is complete (live cutover advisor PASS; 56 smoke and 12 integration
 tests). CHATBOT-M1 through CHATBOT-M5 are complete (retained advisor PASS across all stages).
 Chatbot status (2026-11-17): P0-CUTOVER, CHATBOT-M1..M5, AGENT-M1..M9 (CHATBOT-M5H + former M6) and AGENT-FIX-P0, P1, P1B, P2A, P2B, P2C, P2D are complete. DASH-M1 (monthly freight spend chart) and QUOTE-M1 (synthetic quotation generator, done before QUOTE-M0 at operator request) are complete (2026-11-17); QUOTE-M0 quotation docs review is complete (2026-11-17). QUOTE-M2 quotation intake (SQLite revision 2) is complete (2026-11-17); QUOTE-M3 (quoted rate in carrier answers) and FINAL-FIX are complete (2026-11-18). No next milestone approved. Normal live Groq dispatch remains disabled. Requirements: PRD §16.2–§16.5. The 15 GiB cutover
 admission policy applies to future cutover operations, not normal startup.
-The Code Improvement Advisor review protocol is active
-in `CODE_IMPROVEMENT_ADVISOR.md`.
 
 ## Setup and first-time initialization
 

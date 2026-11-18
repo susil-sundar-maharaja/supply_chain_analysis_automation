@@ -210,7 +210,7 @@ No identity is substituted to make a fixture pass. Run these alongside the D1
 suite in new private test storage. Exclude the opt-in P0-C copy test for small-only
 verification (`-k 'not p0_c_restored_copy'`). D3-1 completion passed 46 focused
 cases plus the scoped D1/checkpoint/backup/native regressions on 2026-11-01.
-See VERIFICATION.md for exact commands, counts, JUnit evidence and the separate
+Verification evidence (commands, counts, JUnit) is kept outside the repository, with the separate
 production/Windows/100K and memory-limit limitations.
 
 ## D3-3 operator guidance: mixed-history backup and recovery safeguards

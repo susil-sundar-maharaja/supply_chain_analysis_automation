@@ -45,12 +45,12 @@ current setup and BATCH_OPTIMIZATION_PLAN.md for verified results.
 **Current status (2026-11-17):** P0-CUTOVER and CHATBOT-M1 through CHATBOT-M5 are complete.
 The runtime agent harness (CHATBOT-M5H) was delivered as AGENT-M1 through AGENT-M8, followed by AGENT-M9 acceptance (former CHATBOT-M6) and audit fixes AGENT-FIX-P0 through P2D, all complete. DASH-M1, QUOTE-M0 and QUOTE-M1 are complete (2026-11-17). Next milestone is QUOTE-M2, then QUOTE-M3 (PROJECT_ROADMAP.md). Normal live Groq dispatch remains disabled. The dated record below is historical.
 
-**Historical stage (2026-11-02):** documentation consolidation and authoritative roadmap alignment ([PROJECT_ROADMAP.md](PROJECT_ROADMAP.md)).
+**Historical stage (2026-11-02):** documentation consolidation and authoritative roadmap alignment (PROJECT_ROADMAP.md).
 P0 recovery preservation and supervised historical 100K audit Trial 2 were complete (PASS, 431.37s, peak memory 929 MB, swap 0).
 The then-next milestone: P0-R1 (100K historical backup/restore readiness and isolated acceptance),
 followed by P0-R2 (reconciliation), P0-PG1..3 (PostgreSQL removal review and code removal), P0-CUTOVER (live integration),
 and then Chatbot M1–M6. The chatbot is **NOT YET IMPLEMENTED**.
-The [chatbot plan](AI_ANALYTICS_CHATBOT_PLAN.md) defines detailed future scope;
+The chatbot plan defines detailed future scope;
 its proposed thresholds, ranking, attribution and budgets remain pending review.
 Current status: P0-R1 through P0-PG3 have reported milestone verifications;
 P0-CUTOVER is blocked pending live-work backup, full unified regression, native

@@ -49,12 +49,12 @@ current setup and BATCH_OPTIMIZATION_PLAN.md for verified results.
 **Current status (2026-11-15):** P0-CUTOVER and CHATBOT-M1 through M5 are complete.
 The proposed CHATBOT-M5H (Agent Harness, section 16.2) precedes CHATBOT-M6, which is next after it; neither is started. Normal live Groq dispatch remains disabled. The dated status below is historical.
 
-**Historical stage (2026-11-02):** documentation consolidation and authoritative roadmap alignment ([PROJECT_ROADMAP.md](PROJECT_ROADMAP.md)).
+**Historical stage (2026-11-02):** documentation consolidation and authoritative roadmap alignment (PROJECT_ROADMAP.md).
 P0 recovery preservation and supervised historical 100K audit Trial 2 were complete (PASS, 431.37s, peak memory 929 MB, swap 0).
 The then-next milestone is P0-R1 (100K historical backup/restore readiness and isolated acceptance),
 followed by P0-R2 (reconciliation), P0-PG1..3 (PostgreSQL removal review and code removal), P0-CUTOVER (live integration),
 and then Chatbot M1–M6. The chatbot is **NOT YET IMPLEMENTED**.
-The [chatbot plan](AI_ANALYTICS_CHATBOT_PLAN.md) defines detailed future scope;
+The chatbot plan defines detailed future scope;
 its proposed thresholds, ranking, attribution and budgets remain pending review.
 Current status: P0-R1 through P0-PG3 have reported milestone verifications;
 P0-CUTOVER is blocked pending live-work backup, full unified regression, native
@@ -544,7 +544,7 @@ approved parameterized read-only operations; deterministic code owns values,
 rankings and evidence. Conversation stays session-only; existing M8 saved history
 remains separate. Require redaction, bounded attempts/tokens/queries, evidence
 validation, deterministic fallback and no invented causes or guaranteed savings.
-The [chatbot plan](AI_ANALYTICS_CHATBOT_PLAN.md) is the detailed extension plan;
+The chatbot plan is the detailed extension plan;
 its proposed thresholds/ranking policies await review. P0 must be accepted before
 Chatbot M1–M6; neither phase begins under this documentation approval.
 
@@ -695,7 +695,7 @@ Prefer bounded memory, vectorized pandas/NumPy operations, reviewed SQLite stagi
 
 ## 22. Final Ten-Milestone Roadmap
 
-Historical original M1–M10 delivery record; PostgreSQL-specific implementations, migrations and measurements below are preserved as verified history, not the current backend contract. Later permanent SQLite authority supersedes the backend choice. P0-CUTOVER, CHATBOT-M1 and CHATBOT-M2 are complete; CHATBOT-M3 is active, with M4–M6 planned in [AI_ANALYTICS_CHATBOT_PLAN.md](AI_ANALYTICS_CHATBOT_PLAN.md).
+Historical original M1–M10 delivery record; PostgreSQL-specific implementations, migrations and measurements below are preserved as verified history, not the current backend contract. Later permanent SQLite authority supersedes the backend choice. P0-CUTOVER, CHATBOT-M1 and CHATBOT-M2 are complete; CHATBOT-M3 is active, with M4–M6 planned in AI_ANALYTICS_CHATBOT_PLAN.md.
 
 ### M1 - Project Foundation
 

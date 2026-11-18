@@ -46,3 +46,12 @@ Thumbs.db
 # Local recovery and rollback state (never commit)
 .p0_d1_verification/
 .venv.legacy_rollback/
+
+# Local agent and planning files (kept on disk, not pushed)
+AGENTS.md
+CLAUDE.md
+MEMORY.md
+CODE_IMPROVEMENT_ADVISOR.md
+RULES.md
+PROJECT_ROADMAP.md
+CLEANUP_ANALYSIS.md
