@@ -12,7 +12,7 @@ Governed by PRD §16.2 and §16.5:
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from decimal import Decimal
 import json
@@ -378,6 +378,31 @@ class PlanExecutor:
             destination=destination,
         )
 
+    def _align_route(self, filters: AnalyticsFilters) -> AnalyticsFilters:
+        """CHAT-FIX-1: match route cities to the customer's real lanes (code, never the LLM).
+
+        Origins are our dispatch plants; each customer's destination comes from data. A city named as the
+        destination that is only one of the customer's origins ("to their Ahmedabad plant") becomes the origin,
+        with the destination filled when the customer has one. Unknown cities are left for the engine to report.
+        """
+        if self._engine is None or len(filters.customer_ids) != 1 or not (filters.origin or filters.destination):
+            return filters
+        lanes = self._engine.execute(AnalyticsQueryRequest(
+            operation=AnalyticsOperationType.ROUTE_ANALYSIS,
+            filters=AnalyticsFilters(customer_ids=filters.customer_ids), limit=1000)).route_analyses
+        origins = {lane.origin.casefold(): lane.origin for lane in lanes}
+        destinations = {lane.destination.casefold(): lane.destination for lane in lanes}
+        origin, destination = filters.origin, filters.destination
+        if destination and destination.casefold() not in destinations and destination.casefold() in origins:
+            origin, destination = origin or destination, None
+        if origin:
+            origin = origins.get(origin.casefold(), origin)
+        if destination:
+            destination = destinations.get(destination.casefold(), destination)
+        elif origin and len(destinations) == 1:
+            destination = next(iter(destinations.values()))
+        return replace(filters, origin=origin, destination=destination)
+
     @staticmethod
     def _window_args(args: dict[str, Any], prefix: str) -> dict[str, Any]:
         """Args for one compare_periods window: its dates become start/end; other filters (customer...) are kept."""
@@ -573,6 +598,7 @@ class PlanExecutor:
                 if q := args.get("quantity"):
                     quantity_val = Decimal(str(q.get("value") if isinstance(q, dict) else q))
                 op = AnalyticsOperationType.RECOMMEND_CARRIER if tool == "recommend_carrier" else AnalyticsOperationType.COMPARE_CARRIERS
+                filters = self._align_route(filters)
                 req = AnalyticsQueryRequest(
                     operation=op,
                     filters=filters,

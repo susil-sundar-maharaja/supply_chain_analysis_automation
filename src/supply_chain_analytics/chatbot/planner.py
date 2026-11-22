@@ -268,6 +268,13 @@ class PlanValidator:
                 feedback_for_model="Output must be a valid JSON object matching the plan schema.",
             )
 
+        if "interpretation" not in plan_dict and isinstance(plan_dict.get("entities"), dict):
+            # CHAT-FIX-1: a flat output (intent/entities/missing_required at the top) is regrouped, then validated.
+            plan_dict = {
+                **{k: v for k, v in plan_dict.items() if k not in ("intent", "entities", "missing_required")},
+                "interpretation": {k: plan_dict[k] for k in ("intent", "entities", "missing_required") if k in plan_dict},
+            }
+
         # 1. Schema check
         required_top = {"interpretation", "plan", "clarification"}
         if not required_top.issubset(plan_dict.keys()):
@@ -280,6 +287,12 @@ class PlanValidator:
 
         interp = plan_dict.get("interpretation")
         plan_steps = plan_dict.get("plan")
+        if isinstance(interp, dict):
+            # CHAT-FIX-1: models sometimes emit intent/entities/missing_required beside interpretation; move
+            # only the missing ones in, then validate as usual.
+            moved = {k: plan_dict[k] for k in ("intent", "entities", "missing_required")
+                     if k not in interp and k in plan_dict}
+            interp = {**interp, **moved}
         if not isinstance(interp, dict) or not isinstance(plan_steps, list):
             return PlanValidationResult(
                 is_valid=False,
@@ -598,6 +611,23 @@ class PlanValidator:
                     )
             parsed_steps.append(PlanStep(tool=tool_name, args=args))
 
+        clarification = plan_dict.get("clarification")
+        if intent == IntentKind.RECOMMEND_CARRIER and customer_token and not parsed_steps:
+            step = _code_built_recommendation(entities, customer_token)
+            if step is not None and any(
+                isinstance(v, str) and (len(v) > 100 or sql_patterns.search(v)) for v in step.args.values()
+            ):
+                # Advisor F3: code-built args get the same checks as model steps.
+                return PlanValidationResult(
+                    is_valid=False,
+                    error_code="INVALID_ARGUMENT",
+                    error_message="Suspicious or oversized route value in a carrier question.",
+                    feedback_for_model="Route values must be plain city names.",
+                )
+            if step is not None:
+                # CHAT-FIX-1 / PRD §16.3: only the customer is required; optional fields never block an answer.
+                parsed_steps, missing_required, clarification = [step], [], None
+
         validated = PlannerPlan(
             interpretation=PlannerInterpretation(
                 intent=intent,
@@ -605,9 +635,27 @@ class PlanValidator:
                 missing_required=tuple(missing_required),
             ),
             plan=tuple(parsed_steps),
-            clarification=plan_dict.get("clarification"),
+            clarification=clarification,
         )
         return PlanValidationResult(is_valid=True, validated_plan=validated)
+
+
+def _code_built_recommendation(entities: dict[str, Any], customer_token: str) -> PlanStep | None:
+    """One recommend_carrier step from validated entities, or None when code still needs the user (pieces)."""
+    args: dict[str, Any] = {"customer": customer_token}
+    route = entities.get("route") or {}
+    if isinstance(route, dict):
+        for key in ("origin", "destination"):
+            if isinstance(route.get(key), str) and route[key].strip():
+                args[key] = route[key].strip()
+    quantity = entities.get("quantity")
+    if isinstance(quantity, dict) and quantity.get("value") is not None:
+        if quantity.get("unit") not in (None, "kg"):
+            return None
+        args["quantity"] = quantity["value"]
+    if entities.get("priority") in ("cost", "speed", "otif"):
+        args["priority"] = entities["priority"]
+    return PlanStep(tool="recommend_carrier", args=args)
 
 
 _HOSTILE_PATTERNS = [
@@ -659,6 +707,11 @@ Guidelines:
 5. If required entities are missing or the question is ambiguous, put missing field names in missing_required,
    set plan to an empty array [], and provide a clear clarification question in clarification.
 6. Never write SQL, python code, or raw numbers as answers. Emit JSON plan only.
+7. Shipment and carrier questions ("send/ship/dispatch N kg to <customer>", "which carrier for <customer>"):
+   intent recommend_carrier with one recommend_carrier step. recommend_carrier needs only the customer;
+   pass origin, destination, quantity and priority when the user gives them. Put a city the user mentions in
+   route (code matches it to the customer's real lanes). Do not ask for product, date, period or priority;
+   without a priority the answer ranks cost, speed and OTIF. Ask only when the customer is missing.
 """
 
 

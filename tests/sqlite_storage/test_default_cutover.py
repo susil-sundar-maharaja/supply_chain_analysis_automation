@@ -70,33 +70,73 @@ def test_explicit_initialization_wal_check_and_refuse_overwrite(fresh_settings,m
     assert not app.exception and not app.error
 
 
-@pytest.mark.parametrize('fault,expected',[('missing','missing'),('damaged','damaged'),('newer','incompatible'),('foreign','incompatible')])
+@pytest.mark.parametrize('fault,expected',[('damaged','damaged'),('newer','incompatible'),('foreign','incompatible')])
 def test_safe_startup_errors_never_initialize_or_replace(fresh_settings,monkeypatch,capsys,fault,expected):
     settings = fresh_settings
-    if fault != 'missing':
-        configuration.initialize_configured_database(settings)
-        if fault == 'damaged':
-            settings.sqlite_path.write_bytes(b'not a SQLite database')
-        else:
-            db = sqlite3.connect(settings.sqlite_path)
-            db.execute('PRAGMA user_version=999' if fault == 'newer' else 'PRAGMA application_id=123')
-            db.close()
-        original = settings.sqlite_path.read_bytes()
+    configuration.initialize_configured_database(settings)
+    if fault == 'damaged':
+        settings.sqlite_path.write_bytes(b'not a SQLite database')
+    else:
+        db = sqlite3.connect(settings.sqlite_path)
+        db.execute('PRAGMA user_version=999' if fault == 'newer' else 'PRAGMA application_id=123')
+        db.close()
+    original = settings.sqlite_path.read_bytes()
     monkeypatch.setattr(folder_watcher,'get_settings',lambda:settings)
     monkeypatch.setattr(folder_watcher,'configure_logging',lambda _:None)
     assert folder_watcher.main() == 2
     error = capsys.readouterr().err
     assert expected in error and 'PostgreSQL' not in error
     assert str(settings.sqlite_path) not in error
-    if fault == 'missing':
-        assert not settings.sqlite_path.exists()
-    else:
-        assert settings.sqlite_path.read_bytes() == original
+    assert settings.sqlite_path.read_bytes() == original
     select_application(monkeypatch,configuration.configured_store(settings),settings)
     monkeypatch.delenv('SCA_BACKEND',raising=False)
     app = AppTest.from_file(str(PAGES_DIR.parent/'app.py'),default_timeout=30).run()
     assert not app.exception and app.error
     assert expected in ' '.join(item.value for item in app.error)
+
+
+def test_watcher_and_dashboard_create_a_missing_database_on_first_start(fresh_settings,monkeypatch):
+    settings = fresh_settings
+    class StopAfterEnsure(Exception):
+        pass
+    def stop(_settings):
+        raise StopAfterEnsure
+    monkeypatch.setattr(folder_watcher,'get_settings',lambda:settings)
+    monkeypatch.setattr(folder_watcher,'configure_logging',lambda _:None)
+    monkeypatch.setattr(folder_watcher,'create_watcher',stop)
+    assert not settings.sqlite_path.exists()
+    with pytest.raises(StopAfterEnsure):
+        folder_watcher.main()
+    assert settings.sqlite_path.exists()
+
+
+def test_dashboard_creates_a_missing_database_on_first_start(fresh_settings,monkeypatch):
+    settings = fresh_settings
+    assert not settings.sqlite_path.exists()
+    select_application(monkeypatch,configuration.configured_store(settings),settings)
+    monkeypatch.delenv('SCA_BACKEND',raising=False)
+    monkeypatch.setattr(sqlite_backend,'_database_ensured',False)
+    app = AppTest.from_file(str(PAGES_DIR.parent/'app.py'),default_timeout=30).run()
+    assert not app.exception and not app.error
+    assert settings.sqlite_path.exists()
+
+
+def test_explicit_dashboard_mode_with_a_missing_database_shows_error_and_creates_nothing(fresh_settings,monkeypatch):
+    settings = fresh_settings
+    for path in (settings.sqlite_root.parent,settings.sqlite_root,settings.sqlite_scratch_root):
+        path.mkdir(mode=0o700,exist_ok=True)
+    for key in ('SCA_BACKEND','SCA_SQLITE_PATH','SCA_SQLITE_ROOT','SCA_SQLITE_SCRATCH_ROOT'):
+        monkeypatch.delenv(key,raising=False)
+    monkeypatch.setenv('SCA_DASHBOARD_BACKEND','sqlite')
+    monkeypatch.setenv('SCA_DASHBOARD_SQLITE_PATH',str(settings.sqlite_path))
+    monkeypatch.setenv('SCA_DASHBOARD_SQLITE_ROOT',str(settings.sqlite_root))
+    monkeypatch.setenv('SCA_DASHBOARD_SQLITE_SCRATCH_ROOT',str(settings.sqlite_scratch_root))
+    monkeypatch.setattr(sqlite_backend,'_database_ensured',False)
+    app = AppTest.from_file(str(PAGES_DIR.parent/'app.py'),default_timeout=30).run()
+    assert not app.exception and app.error
+    assert 'missing' in ' '.join(item.value for item in app.error).lower()
+    assert not settings.sqlite_path.exists()
+    assert sorted(p.name for p in settings.sqlite_root.iterdir()) == []
 
 
 def test_complete_default_application_with_stale_postgresql_settings(application,monkeypatch):

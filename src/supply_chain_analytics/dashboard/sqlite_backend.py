@@ -13,6 +13,7 @@ from datetime import datetime
 from functools import wraps
 import os
 from pathlib import Path
+from threading import Lock
 from uuid import UUID
 
 from supply_chain_analytics.sqlite_ops.kpi import SQLiteKPIService
@@ -30,9 +31,35 @@ def sqlite_selected() -> bool:
     return Settings().application_backend == 'sqlite'
 
 
+def _uses_shared_settings() -> bool:
+    return 'SCA_BACKEND' in os.environ or os.environ.get('SCA_DASHBOARD_BACKEND') != 'sqlite'
+
+
+_ensure_lock = Lock()
+_database_ensured = False
+
+
+def ensure_dashboard_database() -> None:
+    """Create a NEW empty database once per process, only when none exists.
+
+    Only the shared-settings path does this; the explicit SCA_DASHBOARD_SQLITE_*
+    mode stays open-only. The flag is set after success so failures are retried.
+    """
+    global _database_ensured
+    if _database_ensured or not _uses_shared_settings():
+        return
+    with _ensure_lock:
+        if _database_ensured:
+            return
+        from supply_chain_analytics.config.settings import Settings
+        from supply_chain_analytics.sqlite_ops import configuration
+        configuration.ensure_configured_database(Settings())
+        _database_ensured = True
+
+
 def configured_store() -> SQLiteOperationalStore:
     """Require explicit paths; never create, migrate, or guess a database."""
-    if 'SCA_BACKEND' in os.environ or os.environ.get('SCA_DASHBOARD_BACKEND') != 'sqlite':
+    if _uses_shared_settings():
         from supply_chain_analytics.config.settings import Settings
         from supply_chain_analytics.sqlite_ops.configuration import configured_store as application_store
         return application_store(Settings())

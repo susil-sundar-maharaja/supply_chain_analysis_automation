@@ -97,7 +97,8 @@ def install_guards(mode, root):
                 assert path.is_relative_to(root), 'Non-disposable SQLite connection blocked'
         if event == 'open' and isinstance(args[0], (str, bytes, os.PathLike)):
             path = Path(os.fsdecode(args[0])).absolute()
-            for protected in (Path.home()/'SupplyChainAnalytics', Path.home()/'SupplyChainAnalyticsScratch'):
+            for protected in (Path.home()/'SupplyChainAnalytics', Path.home()/'SupplyChainAnalyticsScratch',
+                              Path(__file__).resolve().parents[2]/'storage'):
                 assert not path.is_relative_to(protected), 'Production storage access blocked'
     sys.addaudithook(audit)
     if mode == 'compatibility':

@@ -69,6 +69,12 @@ def dashboard_query_stubs(monkeypatch):
         yield None
 
     monkeypatch.setattr(sqlite_backend, "dashboard_snapshot", _dummy_snapshot)
+    # Never touch real storage: count ensure calls instead of creating a database.
+    from supply_chain_analytics.sqlite_ops import configuration
+    ensure_calls: list[object] = []
+    monkeypatch.setattr(configuration, "ensure_configured_database",
+                        lambda settings: ensure_calls.append(settings) or False)
+    monkeypatch.setattr(sqlite_backend, "_database_ensured", False, raising=False)
     executive_filters: list[AnalyticsFilters] = []
     bundle = lambda domain: KPIBundle(domain, AnalyticsFilters(), make_results())
     monkeypatch.setattr(queries, "get_run_freshness", lambda: {"latest": None, "last_successful": None, "stale": False})
@@ -103,7 +109,7 @@ def dashboard_query_stubs(monkeypatch):
     monkeypatch.setattr(queries, "get_quarantines_by_reason", lambda run_id: ())
     monkeypatch.setattr(queries, "get_recent_dq_events", lambda run_id: ())
     monkeypatch.setattr(queries, "get_run_history", lambda limit=100: ())
-    return {"executive_filters": executive_filters}
+    return {"executive_filters": executive_filters, "ensure_calls": ensure_calls}
 
 
 @pytest.fixture

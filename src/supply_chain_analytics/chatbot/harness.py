@@ -61,6 +61,12 @@ from supply_chain_analytics.chatbot.gateway import (
 )
 from supply_chain_analytics.chatbot.intent import SessionContext
 from supply_chain_analytics.chatbot.interpreter import InterpretationError
+from supply_chain_analytics.chatbot.customer_mentions import (
+    MAX_CANDIDATES,
+    candidates_message,
+    match_customer_mention,
+    match_reply_to_candidates,
+)
 from supply_chain_analytics.chatbot.periods import resolve_period_specification
 from supply_chain_analytics.chatbot.planner import (
     PLAN_RETRY_FALLBACK,
@@ -912,9 +918,50 @@ class ChatbotHarness:
             except Exception:
                 known_carriers = {}
 
+        # CHAT-FIX-1: customer mentions without the exact catalog name are resolved here, in code.
+        user_question = request.user_question
+        context = request.session_context
+        pending = getattr(context, "pending_customer_choice", None)
+        if pending is not None:
+            context.pending_customer_choice = None
+            original, phrase, candidates = pending
+            chosen = match_reply_to_candidates(user_question, candidates, known_customers)
+            if chosen is not None:
+                user_question = original.replace(phrase, known_customers[chosen], 1)
+        exact = any(re.search(rf"\b{re.escape(name.strip())}\b", user_question, re.IGNORECASE)
+                    for name in known_customers.values() if name.strip())
+        if not exact:
+            mention = match_customer_mention(user_question, known_customers)
+            if len(mention.customer_ids) == 1:
+                user_question = user_question.replace(mention.phrase, known_customers[mention.customer_ids[0]], 1)
+            elif len(mention.customer_ids) > 1 and not mention.explicit:
+                if len(mention.customer_ids) <= MAX_CANDIDATES:
+                    context.pending_customer_choice = (user_question, mention.phrase, mention.customer_ids)
+                record = self._write_audit(
+                    TurnAuditRecord(
+                        turn_id=turn_context.turn_id,
+                        session_id=getattr(context, "session_id", None),
+                        llm_call_count=0,
+                        verifier_reason_codes=("CUSTOMER_CANDIDATES",),
+                        token_usage=TokenUsage(0, 0, 0),
+                        status="COMPLETED",
+                    ),
+                    forbidden_texts=(request.user_question, *known_customers.values()),
+                )
+                return HarnessResponse(
+                    rendered_text=candidates_message(mention.phrase, mention.customer_ids, known_customers),
+                    is_success=False,
+                    is_clarification=True,
+                    audit_record=record,
+                    llm_call_count=0,
+                    token_usage_known=True,
+                    tokens_used=0,
+                    audit_persisted=not self._audit_degraded,
+                )
+
         # Tokenize entities locally before any prompt
         tokenized_q = tokenize_entities(
-            request.user_question,
+            user_question,
             catalog=catalog,
             known_customers=known_customers,
             known_carriers=known_carriers,
@@ -922,7 +969,7 @@ class ChatbotHarness:
 
         initial_state: HarnessGraphState = {
             "turn_id": request.turn_id,
-            "user_question": request.user_question,
+            "user_question": user_question,
             "tokenized_question": tokenized_q,
             "token_catalog": catalog,
             "known_carriers": known_carriers,

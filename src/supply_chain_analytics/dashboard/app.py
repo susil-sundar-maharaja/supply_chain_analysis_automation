@@ -11,7 +11,7 @@ from typing import Any
 import streamlit as st
 
 from supply_chain_analytics.dashboard import queries
-from supply_chain_analytics.dashboard.sqlite_backend import dashboard_snapshot
+from supply_chain_analytics.dashboard.sqlite_backend import dashboard_snapshot, ensure_dashboard_database
 from supply_chain_analytics.dashboard.components import (
     format_timestamp,
     present_query_error,
@@ -193,6 +193,7 @@ def main() -> None:
         try:
             # AI generation owns short evidence/claim/outcome transactions. A
             # render-wide read lock would block DELETE-mode outcome writes.
+            ensure_dashboard_database()
             if page.title != "AI Insights":
                 stack.enter_context(dashboard_snapshot())
         except Exception as exc:

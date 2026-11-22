@@ -182,6 +182,9 @@ def _render_carrier_single_rate(primary: TurnEvidenceRecord | None, others: Sequ
     return base + "."
 
 
+_RANK_UNITS = {"cost": "₹/kg", "speed": "hours", "otif": "%"}
+
+
 def _render_carrier_rank(primary: TurnEvidenceRecord | None, others: Sequence[TurnEvidenceRecord]) -> str:
     if primary is None:
         return "Information not available in data."
@@ -190,12 +193,17 @@ def _render_carrier_rank(primary: TurnEvidenceRecord | None, others: Sequence[Tu
     priority = details.get("priority", "cost")
     carr = _carrier_label(primary)
     metric_val = details.get("metric_value") or primary.value or "N/A"
-    unit = primary.unit or "currency/kg"
+    try:  # CHAT-FIX-1: two decimals (the verifier accepts the .2f form of the evidence value).
+        metric_val = f"{Decimal(str(metric_val)):.2f}"
+    except (ArithmeticError, ValueError):
+        pass
+    unit = primary.unit or _RANK_UNITS.get(str(priority), "₹/kg")
     count = _first_detail(details, "shipment_count", "eligible_shipments")
     earliest, latest = details.get("earliest_date"), details.get("latest_date")
     date_range = details.get("date_range") or (f"{earliest} to {latest}" if earliest and latest else None)
 
-    base = f"Rank {rank} carrier for {priority} is {carr} at {metric_val} {unit}"
+    value_text = f"{metric_val}{unit}" if unit == "%" else f"{metric_val} {unit}"
+    base = f"Rank {rank} carrier for {priority} is {carr} at {value_text}"
     if count is not None:
         base += f" based on latest {count} shipments"
     if date_range:

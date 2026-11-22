@@ -489,7 +489,9 @@ def test_groq_gateway_body_uses_strict_json_schema_and_no_tools(clean_groq_env) 
     }
     assert body["tool_choice"] == "none"
     assert "tools" not in body and "functions" not in body
-    assert set(body) == {"model", "messages", "response_format", "tool_choice", "max_tokens"}
+    # CHAT-FIX-1: gpt-oss reasoning must stay low so the JSON fits the PRD completion caps.
+    assert set(body) == {"model", "messages", "response_format", "tool_choice", "max_tokens", "reasoning_effort"}
+    assert body["reasoning_effort"] == "low"
     assert body["messages"] == [{"role": "user", "content": "token-only prompt"}]
     assert _SECRET not in seen[0].content.decode()
 
@@ -840,3 +842,17 @@ def test_harness_answer_path_gateway_schema_error_ends_in_safe_fallback(
     assert response.rendered_text == CANNOT_CONFIRM_FALLBACK
     assert _SECRET not in response.rendered_text and _REFUSAL_TEXT not in response.rendered_text
     assert len(seen) == 3 and response.llm_call_count == 4
+
+
+def test_groq_gateway_omits_reasoning_effort_for_non_reasoning_models(clean_groq_env) -> None:
+    transport, seen = _recording_transport()
+    settings = _live_settings().model_copy(update={"chatbot_model_id": "llama-3.3-70b-versatile"})
+    GroqLLMGateway(settings=settings, transport=transport).generate(_answer_request(), TurnContext(turn_id="cf1-model"))
+    assert "reasoning_effort" not in json.loads(seen[0].content)
+
+
+def test_reasoning_effort_setting_defaults_low_and_validates() -> None:
+    assert Settings(_env_file=None).chatbot_reasoning_effort == "low"
+    assert Settings(_env_file=None, CHATBOT_REASONING_EFFORT="medium").chatbot_reasoning_effort == "medium"
+    with pytest.raises(ValueError):
+        Settings(_env_file=None, CHATBOT_REASONING_EFFORT="max")

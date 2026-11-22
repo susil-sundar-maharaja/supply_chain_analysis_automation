@@ -1,6 +1,16 @@
 """Shared SQLite-first application storage configuration; opening never initializes."""
+import logging
+from pathlib import Path
+
 from supply_chain_analytics.config.settings import Settings
 from supply_chain_analytics.sqlite_ops.store import SQLiteOperationalStore
+
+LOGGER = logging.getLogger(__name__)
+
+
+def legacy_default_database_path() -> Path:
+    """Pre-DEMO-M1 default location, checked only to warn before creating a new one."""
+    return Path.home() / 'SupplyChainAnalytics' / 'database' / 'application.sqlite'
 
 
 def configured_store(settings: Settings) -> SQLiteOperationalStore:
@@ -31,6 +41,61 @@ def initialize_configured_database(settings: Settings) -> None:
         lease.bind_created_database()
         if store.journal_mode == 'WAL':
             enable_wal(store, lease)
+
+
+def ensure_configured_database(settings: Settings, *, wait_seconds: float = 30.0,
+                               sleep=None, clock=None) -> bool:
+    """Create a NEW empty database only when the configured file is missing.
+
+    Serialized by a short creation lock so a watcher and dashboard starting
+    together never see a half-created database. An existing file is never
+    initialized, repaired, upgraded or replaced; returns True only when created.
+    """
+    import hashlib
+    import os
+    import time
+    from supply_chain_analytics.etl import spool
+    from supply_chain_analytics.sqlite_ops.reliability import WorkerOwnershipError, _kernel_lock
+    sleep = time.sleep if sleep is None else sleep
+    clock = time.monotonic if clock is None else clock
+    store = configured_store(settings)
+    spool._prepare_root(store.root.parent)
+    lock_root = store.root.parent / 'worker-ownership'
+    spool._prepare_root(lock_root)
+    path = lock_root / (hashlib.sha256(str(store.path).encode()).hexdigest() + '.create.lock')
+    spool._safe_component(path)
+    if path.exists():
+        spool._acl(path)
+    flags = os.O_RDWR | os.O_CREAT | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_CLOEXEC', 0)
+    fd = os.open(path, flags, 0o600)
+    locked = False
+    try:
+        spool._acl(path)
+        deadline = clock() + wait_seconds
+        while not locked:
+            try:
+                _kernel_lock(fd)
+                locked = True
+            except OSError as error:
+                if clock() >= deadline:
+                    raise WorkerOwnershipError('Another process is creating the SQLite database') from error
+                sleep(0.2)
+        if store.path.exists():
+            return False
+        legacy = legacy_default_database_path()
+        if legacy.exists() and legacy.resolve() != store.path.resolve():
+            LOGGER.warning('Old default SQLite database still exists at %s; a new empty '
+                           'database is being created instead. Set SCA_SQLITE_PATH and '
+                           'SCA_SQLITE_ROOT to keep using the old data.', legacy)
+        LOGGER.info('Creating a new empty SQLite database at %s', store.path.resolve())
+        initialize_configured_database(settings)
+        return True
+    finally:
+        try:
+            if locked:
+                _kernel_lock(fd, release=True)
+        finally:
+            os.close(fd)
 
 
 UPGRADE_COMMAND = 'python -m supply_chain_analytics.sqlite_ops.configuration upgrade'
@@ -77,7 +142,8 @@ def startup_error_message(error: Exception) -> str:
         return 'SQLite database already exists. Initialization refused; keep the existing database or choose a new empty location.'
     if 'missing' in message or 'initialize explicitly' in message:
         return ('SQLite database or storage root is missing. Check SCA_SQLITE_PATH. '
-                'For first-time setup only, run: python -m supply_chain_analytics.sqlite_ops.configuration initialize. '
+                'The watcher and dashboard create a new empty database automatically on first start when none exists; '
+                'to create it explicitly, run: python -m supply_chain_analytics.sqlite_ops.configuration initialize. '
                 'If data previously existed, restore a verified backup into new storage.')
     if 'schema version differs' in message:
         # The same refusal covers older and newer revisions; only `upgrade` tells

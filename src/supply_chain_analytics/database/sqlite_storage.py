@@ -36,7 +36,7 @@ def _require(condition, message):
 
 def default_database_path() -> Path:
     """Suggested path only; calling this never creates directories or databases."""
-    return Path.home() / 'SupplyChainAnalytics' / 'database' / 'application.sqlite'
+    return Path(__file__).resolve().parents[3] / 'storage' / 'database' / 'application.sqlite'
 
 
 def encode_utc(value: datetime) -> str:

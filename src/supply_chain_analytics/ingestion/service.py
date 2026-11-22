@@ -265,7 +265,7 @@ class IngestionService:
     @staticmethod
     def _is_temporary_noise(path: Path) -> bool:
         lowered = path.name.casefold()
-        return lowered.startswith("~$") or any(
+        return lowered.startswith(("~$", ".")) or any(
             lowered.endswith(suffix) for suffix in TEMPORARY_SUFFIXES
         )
 

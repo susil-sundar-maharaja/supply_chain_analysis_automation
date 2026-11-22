@@ -199,3 +199,18 @@ def test_logging_redacts_message_arguments_and_exception_traceback(
             if getattr(handler, "_supply_chain_handler", False):
                 root_logger.removeHandler(handler)
                 handler.close()
+
+
+def test_storage_defaults_live_inside_the_project(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("SCA_SQLITE_PATH", "SCA_SQLITE_ROOT", "SCA_SQLITE_SCRATCH_ROOT", "ETL_SCRATCH_FOLDER"):
+        monkeypatch.delenv(name, raising=False)
+    settings = Settings(_env_file=None)
+    storage = Path(__file__).resolve().parents[1] / "storage"
+    assert PROJECT_ROOT == storage.parent
+    assert settings.sqlite_path == storage / "database" / "application.sqlite"
+    assert settings.sqlite_root == storage / "database"
+    assert settings.sqlite_scratch_root == storage / "scratch"
+    assert settings.etl_scratch_folder == storage / "scratch"
+    assert settings.chatbot_audit_log_path.is_relative_to(Path.home())
+    from supply_chain_analytics.database.sqlite_storage import default_database_path
+    assert default_database_path() == settings.sqlite_path

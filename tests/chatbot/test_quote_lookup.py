@@ -112,7 +112,7 @@ def test_top3_answer_shows_quote_next_to_actual_without_reranking(permanent_db):
     result, evidence, ranks, stmts = answer_for(store)
     assert [r.details["carrier_id"] for r in ranks] == ["CAR2", "CAR3", "CAR1"]  # quotes never re-rank
     texts = [render_statement(s, evidence) for s in stmts]
-    assert "at 1.5 currency/kg" in texts[0]  # actual rate (30.00 over 20 kg) stays beside the quote
+    assert "at 1.50 ₹/kg" in texts[0]  # actual rate (30.00 over 20 kg) stays beside the quote
     assert "quoted ₹12.00 + ₹1.50 extra = ₹13.50/kg all-in" in texts[0]
     assert "quoted ₹2.00/kg all-in" in texts[1]
     assert "no quote on file" in texts[2]

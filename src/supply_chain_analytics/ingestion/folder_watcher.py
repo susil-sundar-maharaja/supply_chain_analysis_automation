@@ -18,7 +18,9 @@ from watchdog.observers.polling import PollingObserver
 
 from supply_chain_analytics.config.settings import Settings, get_settings
 from supply_chain_analytics.ingestion.errors import IngestionError
+from supply_chain_analytics.ingestion.sample_seed import seed_pending_quotes, seed_sample_data
 from supply_chain_analytics.orchestration.core import WorkerUnavailable
+from supply_chain_analytics.sqlite_ops.configuration import ensure_configured_database
 from supply_chain_analytics.utils.logging_config import configure_logging
 
 if TYPE_CHECKING:
@@ -185,6 +187,12 @@ class FolderWatcher:
         current = self._clock()
         if self._last_quote_sweep is None or current - self._last_quote_sweep >= self.quote_sweep_seconds:
             self._last_quote_sweep = current
+            try:
+                # DEMO-M2: sample quotations are released once the shipment load has created the carriers.
+                seed_pending_quotes(self.settings)
+            except Exception as exc:  # Never let sample data stop real intake.
+                LOGGER.warning("stage=sample source=quote outcome=deferred failure_code=%s",
+                               type(exc).__name__, extra={"run_id": "-"})
             self.request_quote_sweep()
 
     def _is_quote_path(self, path: Path) -> bool:
@@ -312,6 +320,9 @@ def create_watcher(settings: Settings) -> tuple[FolderWatcher, Any]:
 def _run() -> int:
     settings = get_settings()
     configure_logging(settings)
+    if ensure_configured_database(settings):
+        LOGGER.info("stage=storage source=sqlite outcome=created", extra={"run_id": "-"})
+    seed_sample_data(settings)  # DEMO-M2: once, into empty storage, before the first scan.
     watcher, engine = create_watcher(settings)
     stop_requested = Event()
 
@@ -345,7 +356,7 @@ def _run() -> int:
 
 
 def main() -> int:
-    """Report safe startup errors without silently creating storage."""
+    """Report safe startup errors; a new empty database is created only when none exists."""
     import sqlite3
     import sys
     from pydantic import ValidationError

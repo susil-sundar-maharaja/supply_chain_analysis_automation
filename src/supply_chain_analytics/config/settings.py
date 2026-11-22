@@ -33,9 +33,9 @@ class Settings(BaseSettings):
     application_backend: Literal["postgresql", "sqlite"] = Field(
         default="sqlite", validation_alias="SCA_BACKEND"
     )
-    sqlite_path: Path = Field(default=Path.home() / "SupplyChainAnalytics" / "database" / "application.sqlite", validation_alias="SCA_SQLITE_PATH")
-    sqlite_root: Path = Field(default=Path.home() / "SupplyChainAnalytics" / "database", validation_alias="SCA_SQLITE_ROOT")
-    sqlite_scratch_root: Path = Field(default=Path.home() / "SupplyChainAnalyticsScratch", validation_alias="SCA_SQLITE_SCRATCH_ROOT")
+    sqlite_path: Path = Field(default=PROJECT_ROOT / "storage" / "database" / "application.sqlite", validation_alias="SCA_SQLITE_PATH")
+    sqlite_root: Path = Field(default=PROJECT_ROOT / "storage" / "database", validation_alias="SCA_SQLITE_ROOT")
+    sqlite_scratch_root: Path = Field(default=PROJECT_ROOT / "storage" / "scratch", validation_alias="SCA_SQLITE_SCRATCH_ROOT")
     sqlite_journal_mode: Literal["WAL", "DELETE"] = Field(default="WAL", validation_alias="SCA_SQLITE_JOURNAL_MODE")
 
     @field_validator("sqlite_path", "sqlite_root", "sqlite_scratch_root")
@@ -51,6 +51,8 @@ class Settings(BaseSettings):
     chatbot_session_token_budget: int = Field(default=20_000, ge=1024, le=20_000, validation_alias="CHATBOT_SESSION_TOKEN_BUDGET")
     chatbot_max_turns: int = Field(default=40, ge=1, le=40, validation_alias="CHATBOT_MAX_TURNS")
     chatbot_model_id: str = Field(default="openai/gpt-oss-20b", validation_alias="CHATBOT_MODEL_ID")
+    # CHAT-FIX-1: gpt-oss reasoning tokens count toward the completion caps; keep them low.
+    chatbot_reasoning_effort: Literal["low", "medium", "high"] = Field(default="low", validation_alias="CHATBOT_REASONING_EFFORT")
     chatbot_request_timeout_seconds: float = Field(default=20.0, ge=5.0, le=20.0, validation_alias="CHATBOT_REQUEST_TIMEOUT_SECONDS")
     chatbot_max_llm_calls_per_turn: int = Field(default=6, ge=1, le=6, validation_alias="CHATBOT_MAX_LLM_CALLS_PER_TURN")
     chatbot_max_plan_steps: int = Field(default=5, ge=1, le=5, validation_alias="CHATBOT_MAX_PLAN_STEPS")
@@ -113,8 +115,19 @@ class Settings(BaseSettings):
         default=5_000, gt=0, validation_alias="ETL_SOURCE_CHUNK_ROWS"
     )
     etl_scratch_folder: Path = Field(
-        default=Path.home() / "SupplyChainAnalyticsScratch",
+        default=PROJECT_ROOT / "storage" / "scratch",
         validation_alias="ETL_SCRATCH_FOLDER",
+    )
+    # DEMO-M2: on first start, copy the bundled sample data into the inboxes once.
+    sample_data_on_first_start: bool = Field(
+        default=True, validation_alias="SAMPLE_DATA_ON_FIRST_START"
+    )
+    sample_shipments_file: Path = Field(
+        default=PROJECT_ROOT / "data" / "sample" / "manufacturing_supply_chain_100k.csv",
+        validation_alias="SAMPLE_SHIPMENTS_FILE",
+    )
+    sample_quotes_folder: Path = Field(
+        default=PROJECT_ROOT / "data" / "quotes" / "sample", validation_alias="SAMPLE_QUOTES_FOLDER"
     )
     # Transporter quotation intake (PRD §10.5); folders separate from shipments.
     quote_input_folder: Path = Field(

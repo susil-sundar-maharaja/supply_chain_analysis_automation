@@ -147,6 +147,13 @@ def test_symlink_outside_inbox_and_office_owner_files_are_never_ingested(quote_e
     assert archived(quote_env) == [] and table(quote_env, "SELECT count(*) FROM carrier_quotes") == [(0,)]
 
 
+def test_hidden_file_in_quote_inbox_is_ignored_and_left_in_place(quote_env, service):
+    hidden = drop(quote_env, ".gitkeep", b"")
+    assert service.process_and_apply(hidden).status == "IGNORED"
+    assert hidden.exists() and runs(quote_env) == []
+    assert rejected_files(quote_env) == [] and archived(quote_env) == []
+
+
 def test_crash_after_receipt_before_apply_converges_on_pending_sweep(quote_env, service):
     receipt = service.process(drop(quote_env, "CAR901.xlsx", build_xlsx(GOOD)))
     assert receipt.status == "RECEIVED"

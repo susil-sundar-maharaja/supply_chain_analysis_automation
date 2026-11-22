@@ -122,6 +122,32 @@ STRICT CONTRACT RULES:
 7. If evidence is empty, unsupported, or missing, emit [{"statement_code": "NO_DATA", "evidence_ids": []}].
 """
 
+_CARRIER_RULE = """8. Carrier recommendation evidence: emit one CARRIER_RANK_ITEM for each "Carrier Ranking" line, citing that
+   line's ID, in evidence order (cost, then speed, then OTIF). Add CARRIER_ESTIMATED_TOTAL, CARRIER_STALE_WARNING,
+   CARRIER_VEHICLE_NOTE or CARRIER_EXCLUDED_NOTICE when matching evidence exists. Do not answer a carrier
+   ranking with KPI_VALUE statements for single carrier metrics.
+"""
+
+
+def _complete_carrier_rankings(statements: list[AnswerStatement], store: EvidenceStore) -> list[AnswerStatement]:
+    """CHAT-FIX-1 / PRD §16.3: once the model answers with rankings, show every ranking line (cost, speed, OTIF).
+
+    Only code-built ranking records are added, in evidence order, before the model's other statements.
+    """
+    ranking_ids = [r.evidence_id for r in store.records if getattr(r, "evidence_kind", None) == "CARRIER_RANKING"]
+    if not any(s.statement_code == StatementCode.CARRIER_RANK_ITEM for s in statements) or not ranking_ids:
+        return statements
+    others = [s for s in statements if s.statement_code != StatementCode.CARRIER_RANK_ITEM]
+    ranks = [AnswerStatement(statement_code=StatementCode.CARRIER_RANK_ITEM, evidence_ids=(ev,)) for ev in ranking_ids]
+    return ranks + others
+
+
+def answer_system_prompt() -> str:
+    """CHAT-FIX-1: the contract plus every approved statement code with its meaning, so the model can choose."""
+    from supply_chain_analytics.chatbot.answer_templates import build_statement_catalog
+    catalog = "\n".join(f"- {code.value}: {spec.description}" for code, spec in build_statement_catalog().items())
+    return f"{_SYSTEM_PROMPT}{_CARRIER_RULE}\nSTATEMENT CATALOG:\n{catalog}\n"
+
 
 class AnswerGenerator:
     """Deterministic Answer generation agent enforcing PRD §16.2 & §16.5 contracts."""
@@ -176,7 +202,7 @@ class AnswerGenerator:
         user_content = "\n".join(user_content_parts)
 
         messages = [
-            {"role": "system", "content": _SYSTEM_PROMPT},
+            {"role": "system", "content": answer_system_prompt()},
             {"role": "user", "content": user_content},
         ]
 
@@ -266,6 +292,7 @@ class AnswerGenerator:
 
         if not statements:
             statements.append(AnswerStatement(statement_code=StatementCode.NO_DATA, evidence_ids=()))
+        statements = _complete_carrier_rankings(statements, store)
 
         # Deterministic Python rendering
         raw_text = render_answer(statements, store, store.limitations)

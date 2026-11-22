@@ -254,3 +254,39 @@ def test_create_watcher_wires_a_quote_service_sharing_the_worker_lease(tmp_path)
     store = quote_service.quote_repository.store
     assert store.lease is watcher.pipeline_worker.owner.lease and store.busy_timeout_ms == 5000
     assert store.journal_mode == "WAL" and store.path == env.settings.sqlite_path
+
+
+def test_periodic_sweep_first_releases_pending_sample_quotes(settings, monkeypatch):
+    # DEMO-M2: sample quotations wait for loaded carriers; the 30 s sweep releases them, then sweeps.
+    calls = []
+    monkeypatch.setattr(folder_watcher, "seed_pending_quotes", lambda s: calls.append(s) or False)
+    clock = Clock()
+    quotes = QuoteService(settings)
+    watcher, _s, _p = build(settings, quotes, clock=clock)
+    watcher.start()
+    try:
+        watcher.queue.join()
+        clock.value += 31
+        watcher.tick()
+        watcher.queue.join()
+        assert calls == [settings] and quotes.sweeps == 2
+    finally:
+        watcher.stop()
+
+
+def test_pending_sample_quote_failure_never_stops_the_sweep(settings, monkeypatch, caplog):
+    def boom(_settings):
+        raise OSError("disk")
+    monkeypatch.setattr(folder_watcher, "seed_pending_quotes", boom)
+    clock = Clock()
+    quotes = QuoteService(settings)
+    watcher, _s, _p = build(settings, quotes, clock=clock)
+    watcher.start()
+    try:
+        watcher.queue.join()
+        clock.value += 31
+        watcher.tick()
+        watcher.queue.join()
+        assert quotes.sweeps == 2
+    finally:
+        watcher.stop()

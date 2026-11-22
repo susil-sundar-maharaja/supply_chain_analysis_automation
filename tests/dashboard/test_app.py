@@ -36,6 +36,35 @@ def test_entrypoint_and_all_six_pages_load(dashboard_query_stubs) -> None:
             assert any("No analytically ready run" in element.value for element in app.info)
 
 
+def test_main_ensures_database_once_across_reruns(dashboard_query_stubs, monkeypatch) -> None:
+    monkeypatch.delenv("SCA_DASHBOARD_BACKEND", raising=False)
+    app = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
+    app.run()
+    app.switch_page("pages/run_history.py").run()
+    assert not app.exception
+    assert len(dashboard_query_stubs["ensure_calls"]) == 1
+
+
+def test_explicit_dashboard_sqlite_mode_never_creates_a_database(dashboard_query_stubs, monkeypatch) -> None:
+    monkeypatch.delenv("SCA_BACKEND", raising=False)
+    monkeypatch.setenv("SCA_DASHBOARD_BACKEND", "sqlite")
+    app = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
+    assert not app.exception
+    assert dashboard_query_stubs["ensure_calls"] == []
+
+
+def test_ensure_failure_is_rendered_as_safe_error(dashboard_query_stubs, monkeypatch) -> None:
+    from supply_chain_analytics.sqlite_ops import configuration
+
+    def refuse(settings):
+        raise RuntimeError("secret-path-do-not-leak")
+
+    monkeypatch.setattr(configuration, "ensure_configured_database", refuse)
+    monkeypatch.delenv("SCA_DASHBOARD_BACKEND", raising=False)
+    app = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
+    assert app.error and "secret-path-do-not-leak" not in " ".join(e.value for e in app.error)
+
+
 def test_filter_apply_propagates_and_reset_clears_context(dashboard_query_stubs) -> None:
     app = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
     app.multiselect(key="filter_customers").select("C-1")

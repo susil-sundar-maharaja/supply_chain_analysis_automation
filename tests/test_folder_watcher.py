@@ -159,3 +159,52 @@ def test_native_windows_observer_is_default(tmp_path: Path) -> None:
         assert isinstance(observer, WindowsApiObserver)
     finally:
         observer.stop()
+
+
+def test_run_ensures_database_before_creating_watcher(monkeypatch: pytest.MonkeyPatch) -> None:
+    from supply_chain_analytics.ingestion import folder_watcher
+
+    calls: list[str] = []
+    settings = SimpleNamespace()
+    monkeypatch.setattr(folder_watcher, "get_settings", lambda: settings)
+    monkeypatch.setattr(folder_watcher, "configure_logging", lambda s: None)
+
+    def ensure(received: Any) -> bool:
+        assert received is settings
+        calls.append("ensure")
+        return True
+
+    class StopNow(Exception):
+        pass
+
+    def create(received: Any) -> Any:
+        calls.append("create_watcher")
+        raise StopNow
+
+    def seed(received: Any) -> bool:
+        assert received is settings
+        calls.append("seed")
+        return True
+
+    monkeypatch.setattr(folder_watcher, "ensure_configured_database", ensure)
+    monkeypatch.setattr(folder_watcher, "seed_sample_data", seed)
+    monkeypatch.setattr(folder_watcher, "create_watcher", create)
+    with pytest.raises(StopNow):
+        folder_watcher._run()
+    # DEMO-M2: sample data is copied after the database exists, before any scan starts.
+    assert calls == ["ensure", "seed", "create_watcher"]
+
+
+def test_main_reports_creation_lock_timeout_safely(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    from supply_chain_analytics.ingestion import folder_watcher
+    from supply_chain_analytics.sqlite_ops.reliability import WorkerOwnershipError
+
+    monkeypatch.setattr(folder_watcher, "get_settings", lambda: SimpleNamespace())
+    monkeypatch.setattr(folder_watcher, "configure_logging", lambda s: None)
+
+    def refuse(_settings: Any) -> bool:
+        raise WorkerOwnershipError("Another process is creating the SQLite database /secret/path")
+
+    monkeypatch.setattr(folder_watcher, "ensure_configured_database", refuse)
+    assert folder_watcher.main() == 2
+    assert "/secret/path" not in capsys.readouterr().err

@@ -397,6 +397,9 @@ class GroqLLMGateway:
             "tool_choice": "none",
             "max_tokens": max_tokens,
         }
+        if model_id.startswith("openai/gpt-oss"):
+            # Reasoning tokens share max_tokens; high effort leaves no room for the JSON (CHAT-FIX-1).
+            call_kwargs["reasoning_effort"] = self.settings.chatbot_reasoning_effort
 
         attempt = 0
         while True:

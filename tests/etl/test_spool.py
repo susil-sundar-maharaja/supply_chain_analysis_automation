@@ -112,7 +112,7 @@ def _create(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, chunk_rows: int 
 def test_settings_have_positive_chunk_size_and_private_default() -> None:
     settings = Settings(_env_file=None)
     assert settings.etl_source_chunk_rows == 5_000
-    assert settings.etl_scratch_folder == Path.home() / "SupplyChainAnalyticsScratch"
+    assert settings.etl_scratch_folder == Path(__file__).resolve().parents[2] / "storage" / "scratch"
     with pytest.raises(ValidationError):
         Settings(_env_file=None, etl_source_chunk_rows=0)
     with pytest.raises(ValidationError):

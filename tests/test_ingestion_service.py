@@ -184,7 +184,7 @@ def test_rejected_file_is_copied_into_destination_before_source_removal(
     assert rejected.read_bytes() == b"synthetic invalid input"
 
 
-@pytest.mark.parametrize("name", ["copy.tmp", "copy.part", "~$orders.csv"])
+@pytest.mark.parametrize("name", ["copy.tmp", "copy.part", "~$orders.csv", ".gitkeep"])
 def test_temporary_noise_is_ignored(ingestion: Any, name: str) -> None:
     service, repository, settings = ingestion
     source = write_input(settings, name)

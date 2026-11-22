@@ -260,8 +260,9 @@ def compare(
         transit_sum = Decimal(0)
         transit_eligible = 0
         for r in rows:
-            if r["transit_time_hours"] is not None:
-                transit_sum += Decimal(r["transit_time_hours"])
+            transit_hours = kpi._scaled(r, "shipments", "transit_time_hours")  # Stored x100 (CHAT-FIX-1).
+            if transit_hours is not None:
+                transit_sum += transit_hours
                 transit_eligible += 1
 
         avg_transit = (transit_sum / Decimal(transit_eligible)) if transit_eligible > 0 else None

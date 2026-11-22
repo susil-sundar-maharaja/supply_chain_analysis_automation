@@ -11,11 +11,13 @@ execution. A pre-existing `DATABASE_URL` cannot select a backend;
 `SCA_BACKEND=postgresql` is not a supported rollback procedure in this candidate.
 
 Both the folder watcher and all eight dashboard pages use shared typed settings.
-The default durable file is `<home>/SupplyChainAnalytics/database/application.sqlite`;
-scratch is separate at `<home>/SupplyChainAnalyticsScratch`. Explicit first-time
-`python -m supply_chain_analytics.sqlite_ops.configuration initialize` creates new
-storage exclusively and activates WAL under an OS worker lease. Normal startup
-never initializes, replaces or upgrades a missing/damaged/foreign/incompatible
+The default durable file is `<project>/storage/database/application.sqlite`;
+scratch is separate at `<project>/storage/scratch` (`storage/` is git-ignored).
+When the database file does not exist, the watcher and dashboard create a new empty
+database on first start (DEMO-M1) through the same exclusive initializer as
+`python -m supply_chain_analytics.sqlite_ops.configuration initialize`, under a
+short creation lock plus the OS worker lease. Startup never initializes over,
+replaces, repairs or upgrades an existing, damaged, foreign or incompatible
 database. Versioned SQLite migrations and schema checks live in
 `database/sqlite_schema.py` and `database/sqlite_storage.py`; PostgreSQL Alembic
 revisions do not run on SQLite startup.
@@ -145,7 +147,7 @@ flowchart LR
 
 Shared typed settings select SQLite by default for watcher and dashboard. A
 pre-existing URL cannot switch backends. `sqlite_ops/configuration.py` provides
-explicit first-time initialize/check; startup never creates or upgrades storage.
+initialize/check, plus first-start creation of a missing database only; startup never replaces or upgrades storage.
 `sqlite_ops/intake.py` reuses folder validation, SHA-256/archive identity and
 receipt persistence. `sqlite_ops/processing.py` reuses bounded whole-run ETL/DQ,
 commits M4 evidence/checkpoints, then loads twelve business tables atomically.

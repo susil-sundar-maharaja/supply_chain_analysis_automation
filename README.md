@@ -30,8 +30,6 @@ Linux:
 python3.12 -m venv .venv
 .venv/bin/python -m pip install -e ".[dev]"
 cp -n .env.example .env
-.venv/bin/python -m supply_chain_analytics.sqlite_ops.configuration initialize
-.venv/bin/python -m supply_chain_analytics.sqlite_ops.configuration check
 ```
 
 Windows PowerShell:
@@ -40,20 +38,33 @@ Windows PowerShell:
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -e ".[dev]"
 if (-not (Test-Path .env)) { Copy-Item .env.example .env }
-.\.venv\Scripts\python.exe -m supply_chain_analytics.sqlite_ops.configuration initialize
-.\.venv\Scripts\python.exe -m supply_chain_analytics.sqlite_ops.configuration check
 ```
 
-Run `initialize` **once, only for a new database**. It creates a private state
-parent, exclusively creates the schema, and activates WAL under the worker lease.
-It refuses existing files; application startup never creates, replaces or migrates
-a database. If a previously used database is missing, check the configured path
-and restore a verified backup into new storage instead of initializing empty data.
+No database setup command is needed. When the database file does not exist, the
+folder watcher or the dashboard (whichever starts first) creates a new empty database:
+a private state parent, the exclusive schema and WAL, under a short creation lock and
+the worker lease, so both cannot create it at once. It is never created over existing
+files: a non-empty database folder or a stale worker binding is refused, and startup
+never replaces, repairs or migrates a database. The optional explicit commands
+`python -m supply_chain_analytics.sqlite_ops.configuration initialize` (new database
+only) and `... configuration check` remain. If a previously used database is missing,
+stop both processes and restore a verified backup instead of letting empty data be created.
 Missing, damaged, foreign or incompatible storage fails closed with operator guidance.
 No setup/reset command deletes business data.
 
-Defaults are `<home>/SupplyChainAnalytics/database/application.sqlite` and a
-separate `<home>/SupplyChainAnalyticsScratch` workspace. The state parent must
+**Sample data on first start (DEMO-M2).** When storage is empty, the watcher copies
+`data/sample/manufacturing_supply_chain_100k.csv` into `data/inbox/` and the
+`data/quotes/sample/*.xlsx` quotations into `data/quotes/inbox/` before it starts
+scanning, then records `storage/sample-data-seeded` so this happens only once. Normal
+ingestion loads the copies (the 100K file takes several minutes the first time; later
+starts are instant). Sample files are only copied; the issue manifests are never copied.
+Deleting `storage/` for a full reset seeds again (deleting only the database file does not). Set `SAMPLE_DATA_ON_FIRST_START=false`
+for an empty start. The sample CSV is git-ignored; on a fresh clone generate it with
+`python scripts/generate_manufacturing_supply_chain_dataset.py --output data/sample/manufacturing_supply_chain_100k.csv` (otherwise the watcher
+logs a warning and starts empty).
+
+Defaults are `<project>/storage/database/application.sqlite` and a separate
+`<project>/storage/scratch` workspace (`storage/` is git-ignored). The state parent must
 have an existing trusted local parent. Existing unsafe permissions are rejected;
 they are never silently changed. Keep database storage local, private and separate
 from inbox/archive/rejected and scratch directories. Do not use shared or network

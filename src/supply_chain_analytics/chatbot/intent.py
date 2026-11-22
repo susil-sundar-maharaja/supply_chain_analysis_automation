@@ -67,6 +67,8 @@ class SessionContext:
     submitted_ids: set[str] = field(default_factory=set)
     responses_by_id: dict[str, ConversationResponse] = field(default_factory=dict)
     physical_attempts: int = 0
+    # CHAT-FIX-1: (original question, matched phrase, candidate customer IDs) awaiting a code reply.
+    pending_customer_choice: tuple[str, str, tuple[str, ...]] | None = None
     kpi_key: str | None = None
     last_intent: InterpretedIntent | None = None
 
