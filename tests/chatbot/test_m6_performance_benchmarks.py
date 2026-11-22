@@ -480,7 +480,7 @@ def test_benchmark_all_core_operations(permanent_db):
         assert res["min_sec"] <= res["median_sec"]
 
     # Write output artifacts to evidence directory
-    evidence_dir = Path("/home/susil/sca_workspace/evidence/CHATBOT-M6")
+    evidence_dir = Path("/home/susil/Projects/supply_chain_analysis_automation/.sca_workspace/evidence/CHATBOT-M6")
     evidence_dir.mkdir(parents=True, exist_ok=True)
 
     # 1. CSV Artifact
@@ -674,7 +674,7 @@ def test_benchmark_representative_scale_operations(permanent_db):
         assert res["min_sec"] <= res["median_sec"]
 
     # Write separate representative scale output artifacts
-    evidence_dir = Path("/home/susil/sca_workspace/evidence/CHATBOT-M6")
+    evidence_dir = Path("/home/susil/Projects/supply_chain_analysis_automation/.sca_workspace/evidence/CHATBOT-M6")
     evidence_dir.mkdir(parents=True, exist_ok=True)
 
     # 1. CSV Artifact

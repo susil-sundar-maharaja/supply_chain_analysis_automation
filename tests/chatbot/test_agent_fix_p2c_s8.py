@@ -35,7 +35,7 @@ from tests.chatbot.test_engine import permanent_db, private_workspace, tmp_path,
 from tests.sqlite_poc.test_kpi import kpi_database  # noqa: F401
 from tests.sqlite_storage.test_processing import context  # noqa: F401
 
-WORK = Path("/home/susil/sca_workspace/temp/agent-fix-p2c-20261116-184705")
+WORK = Path("/home/susil/Projects/supply_chain_analysis_automation/.sca_workspace/temp/agent-fix-p2c-20261116-184705")
 posix_only = pytest.mark.skipif(os.name == "nt", reason="POSIX ownership and mode checks")
 MIB = 1024 * 1024
 

@@ -19,7 +19,7 @@ application services, concurrent SQLite WAL storage, and operational recovery AP
    remain accessible and unmodified in SQLite.
 10. Application Restart Recovery: Simulates restart; verifies operational state and views
     reload without data loss or corruption.
-11. Disposable Recovery APIs: Exercises create_backup and restore_backup in /home/susil/sca_workspace/temp/
+11. Disposable Recovery APIs: Exercises create_backup and restore_backup in /home/susil/Projects/supply_chain_analysis_automation/.sca_workspace/temp/
     with checksum validation, table reconciliation, FK integrity, and refusal to overwrite.
 """
 from __future__ import annotations

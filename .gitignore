@@ -55,3 +55,8 @@ CODE_IMPROVEMENT_ADVISOR.md
 RULES.md
 PROJECT_ROADMAP.md
 CLEANUP_ANALYSIS.md
+
+# Local app database and scratch (never pushed)
+storage/
+.env.bak-*
+.sca_workspace/
