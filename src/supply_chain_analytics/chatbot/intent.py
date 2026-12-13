@@ -69,6 +69,8 @@ class SessionContext:
     physical_attempts: int = 0
     # CHAT-FIX-1: (original question, matched phrase, candidate customer IDs) awaiting a code reply.
     pending_customer_choice: tuple[str, str, tuple[str, ...]] | None = None
+    # CHAT-FIX-2: (original question, the customer's dispatch plants) awaiting a plant-name reply.
+    pending_origin_choice: tuple[str, tuple[str, ...]] | None = None
     kpi_key: str | None = None
     last_intent: InterpretedIntent | None = None
 

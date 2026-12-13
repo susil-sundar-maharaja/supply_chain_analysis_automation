@@ -43,7 +43,7 @@ from supply_chain_analytics.chatbot.audit import (
     assert_privacy_safe,
     validate_audit_record,
 )
-from supply_chain_analytics.chatbot.contracts import AnalyticsOperationType
+from supply_chain_analytics.chatbot.contracts import AnalyticsOperationType, AnalyticsQueryRequest
 from supply_chain_analytics.chatbot.engine import ReadOnlyAnalyticsEngine
 from supply_chain_analytics.chatbot.evidence import (
     EvidenceBuilder,
@@ -68,6 +68,7 @@ from supply_chain_analytics.chatbot.customer_mentions import (
     match_reply_to_candidates,
 )
 from supply_chain_analytics.chatbot.periods import resolve_period_specification
+from supply_chain_analytics.chatbot.plant_choice import ROUTE_TOOLS, match_plant_reply, plant_question
 from supply_chain_analytics.chatbot.planner import (
     PLAN_RETRY_FALLBACK,
     PlanStep,
@@ -90,6 +91,7 @@ from supply_chain_analytics.chatbot.verifier import (
     FinalVerifier,
 )
 from supply_chain_analytics.config.settings import Settings, get_settings
+from supply_chain_analytics.kpi.models import AnalyticsFilters
 from supply_chain_analytics.sqlite_ops.store import SQLiteOperationalStore
 
 logger = logging.getLogger(__name__)
@@ -98,6 +100,7 @@ _MAX_EXECUTOR_FEEDBACK_CHARS = 300
 _MAX_ANSWER_FEEDBACK_CHARS = 1000
 
 SYSTEM_ERROR_FALLBACK = "A temporary system error occurred. Please try again later."
+PLANT_LOOKUP_UNAVAILABLE_MESSAGE = "Please include the plant you are sending from, for example: from Pune."
 
 _TRACING_ENV_VARS = (
     "LANGSMITH_TRACING",
@@ -535,6 +538,10 @@ class ChatbotHarness:
         if cust_mention and state.get("token_catalog"):
             expected_cust = state["token_catalog"].get_id(cust_mention) or cust_mention
 
+        plan, plant_ask = self._plant_check(plan, expected_cust, state)
+        if plant_ask is not None:
+            return plant_ask
+
         period_info = plan.interpretation.entities.get("period", {})
         expected_period = period_info.get("value") if isinstance(period_info, dict) else None
 
@@ -556,6 +563,61 @@ class ChatbotHarness:
             "expected_period_label": expected_period,
             "expected_period_start": expected_start,
             "expected_period_end": expected_end,
+        }
+
+    def _customer_lanes(self, customer_id: str) -> tuple[tuple[str, str], ...] | None:
+        """(origin plant, destination) lanes this customer is shipped on (read-only); None when unavailable."""
+        try:
+            res = self.engine.execute(AnalyticsQueryRequest(
+                operation=AnalyticsOperationType.ROUTE_ANALYSIS,
+                filters=AnalyticsFilters(customer_ids=(customer_id,)), limit=1000))
+        except Exception as exc:
+            logger.warning("Plant lookup unavailable: %s", type(exc).__name__)
+            return None
+        return tuple((lane.origin, lane.destination) for lane in res.route_analyses if lane.origin)
+
+    def _plant_check(self, plan: PlannerPlan, customer_id: str | None,
+                     state: HarnessGraphState) -> tuple[PlannerPlan, dict[str, Any] | None]:
+        """CHAT-FIX-2: a carrier step without a plant gets the customer's only plant, or one code question.
+
+        Plant cities can also be destinations (advisor F1), so a city counts as the plant only when it is not
+        this customer's destination or the question says "from <city>".
+        """
+        open_steps = [s for s in plan.plan if s.tool in ROUTE_TOOLS and not s.args.get("origin")]
+        if not open_steps or not customer_id:
+            return plan, None
+        lanes = self._customer_lanes(customer_id)
+        if lanes is None:  # advisor F2: never fall through to the multi-route system error
+            return plan, {
+                "is_clarification": True,
+                "is_success": True,
+                "final_rendered_text": PLANT_LOOKUP_UNAVAILABLE_MESSAGE,
+                "fault_reason_codes": ("PLANT_REQUIRED",),
+            }
+        plants = tuple(sorted({origin for origin, _ in lanes}))
+        if not plants:
+            return plan, None
+        destinations = {destination.casefold() for _, destination in lanes if destination}
+        if any(isinstance(s.args.get("destination"), str)
+               and s.args["destination"].strip().casefold() in {p.casefold() for p in plants} - destinations
+               for s in open_steps):
+            return plan, None  # "to their Pune plant": the executor turns that city into the origin
+        question = state.get("user_question") or ""
+        named = {p for p in plants if re.search(rf"\bfrom\s+{re.escape(p)}\b", question, re.I)
+                 or (p.casefold() not in destinations and re.search(rf"\b{re.escape(p)}\b", question, re.I))}
+        chosen = plants[0] if len(plants) == 1 else (named.pop() if len(named) == 1 else None)
+        if chosen is not None:  # the only plant, or the one plant the question names ("... from Pune")
+            steps = tuple(replace(s, args={**s.args, "origin": chosen}) if s in open_steps else s
+                          for s in plan.plan)
+            return replace(plan, plan=steps), None
+        context = state.get("session_context")
+        if context is not None:
+            context.pending_origin_choice = (state["user_question"], plants)
+        return plan, {
+            "is_clarification": True,
+            "is_success": True,
+            "final_rendered_text": plant_question(plants),
+            "fault_reason_codes": ("PLANT_REQUIRED",),
         }
 
     def _route_plan_validator(self, state: HarnessGraphState) -> str:
@@ -921,6 +983,13 @@ class ChatbotHarness:
         # CHAT-FIX-1: customer mentions without the exact catalog name are resolved here, in code.
         user_question = request.user_question
         context = request.session_context
+        pending_origin = getattr(context, "pending_origin_choice", None)
+        if pending_origin is not None:
+            context.pending_origin_choice = None
+            original, plants = pending_origin
+            plant = match_plant_reply(user_question, plants)
+            if plant is not None:
+                user_question = f"{original} from {plant}"
         pending = getattr(context, "pending_customer_choice", None)
         if pending is not None:
             context.pending_customer_choice = None
@@ -932,9 +1001,9 @@ class ChatbotHarness:
                     for name in known_customers.values() if name.strip())
         if not exact:
             mention = match_customer_mention(user_question, known_customers)
-            if len(mention.customer_ids) == 1:
+            if len(mention.customer_ids) == 1 and not mention.fuzzy:
                 user_question = user_question.replace(mention.phrase, known_customers[mention.customer_ids[0]], 1)
-            elif len(mention.customer_ids) > 1 and not mention.explicit:
+            elif mention.customer_ids and (mention.fuzzy or (len(mention.customer_ids) > 1 and not mention.explicit)):
                 if len(mention.customer_ids) <= MAX_CANDIDATES:
                     context.pending_customer_choice = (user_question, mention.phrase, mention.customer_ids)
                 record = self._write_audit(
@@ -949,7 +1018,8 @@ class ChatbotHarness:
                     forbidden_texts=(request.user_question, *known_customers.values()),
                 )
                 return HarnessResponse(
-                    rendered_text=candidates_message(mention.phrase, mention.customer_ids, known_customers),
+                    rendered_text=candidates_message(mention.phrase, mention.customer_ids, known_customers,
+                                                     fuzzy=mention.fuzzy),
                     is_success=False,
                     is_clarification=True,
                     audit_record=record,

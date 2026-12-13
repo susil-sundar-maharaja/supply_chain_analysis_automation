@@ -8,6 +8,7 @@ an ambiguous customer gets code-built candidates).
 from __future__ import annotations
 
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 import re
 from typing import Mapping
 
@@ -15,6 +16,12 @@ MAX_CANDIDATES = 5
 MAX_REPLY_WORDS = 6
 _CODE = re.compile(r"\bC\d{2,}\b", re.IGNORECASE)
 _SUFFIX = r"(?:\s+(?:pvt\.?\s+ltd\.?|private\s+limited|ltd\.?|limited))?"
+# CHAT-FIX-2: a typo ("unit engineering" for "Unity Engineering") is only ever a suggestion.
+FUZZY_CUTOFF = 0.85
+_FUZZY_BAND = 0.03
+_MIN_FUZZY_CORE = 6
+_WORD = re.compile(r"[A-Za-z0-9&.'-]+")
+_YES = {"yes", "y", "yeah", "yep", "ok", "okay", "correct", "right"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -22,6 +29,7 @@ class CustomerMention:
     customer_ids: tuple[str, ...] = ()
     phrase: str = ""
     explicit: bool = False  # Every match was named by ID or code: never ambiguous, never a "which one?".
+    fuzzy: bool = False  # Close spelling only (CHAT-FIX-2): always confirmed by the user, never used silently.
 
 
 def _core(name: str) -> str:
@@ -53,9 +61,34 @@ def match_customer_mention(question: str, customers: Mapping[str, str]) -> Custo
         rf"\b{re.escape(_code(customers[cid]))}\b", question, re.IGNORECASE)}
     chosen = codes or set(hits)
     if not chosen:
-        return CustomerMention()
+        return _fuzzy_mention(question, customers)
     phrase = max((hits[cid] for cid in chosen), key=len)
     return CustomerMention(tuple(sorted(chosen)), phrase, explicit=bool(codes))
+
+
+def _fuzzy_mention(question: str, customers: Mapping[str, str]) -> CustomerMention:
+    """Customers whose core name is spelled closely (not exactly) by a run of words in the question."""
+    words = list(_WORD.finditer(question))
+    scores: dict[str, tuple[float, int, int]] = {}
+    for cid, name in customers.items():
+        core = _core(name).casefold()
+        size = len(core.split())
+        if len(core) < _MIN_FUZZY_CORE or not size:
+            continue
+        for start in range(len(words) - size + 1):
+            window = words[start:start + size]
+            text = " ".join(w.group(0).casefold() for w in window)
+            ratio = SequenceMatcher(None, text, core).ratio()
+            if ratio >= FUZZY_CUTOFF and ratio > scores.get(cid, (0.0, 0, 0))[0]:
+                scores[cid] = (ratio, window[0].start(), window[-1].end())
+    if not scores:
+        return CustomerMention()
+    best = max(score for score, _, _ in scores.values())
+    chosen = sorted(cid for cid, (score, _, _) in scores.items() if score >= best - _FUZZY_BAND)
+    _, start, end = scores[chosen[0]]
+    suffix = re.match(_SUFFIX, question[end:], re.IGNORECASE)
+    phrase = question[start:end + (suffix.end() if suffix else 0)]
+    return CustomerMention(tuple(chosen), phrase, explicit=False, fuzzy=True)
 
 
 def match_reply_to_candidates(reply: str, candidates: tuple[str, ...], customers: Mapping[str, str]) -> str | None:
@@ -65,17 +98,24 @@ def match_reply_to_candidates(reply: str, candidates: tuple[str, ...], customers
     """
     if len(reply.split()) > MAX_REPLY_WORDS:
         return None
+    if len(candidates) == 1 and reply.strip().strip(".!").casefold() in _YES:
+        return candidates[0] if candidates[0] in customers else None
     picked = {cid for cid in candidates if cid in customers and (
         re.search(rf"\b{re.escape(cid)}\b", reply, re.IGNORECASE)
         or (_code(customers[cid]) and re.search(rf"\b{re.escape(_code(customers[cid]))}\b", reply, re.IGNORECASE)))}
     return picked.pop() if len(picked) == 1 else None
 
 
-def candidates_message(phrase: str, candidate_ids: tuple[str, ...], customers: Mapping[str, str]) -> str:
+def candidates_message(phrase: str, candidate_ids: tuple[str, ...], customers: Mapping[str, str],
+                       *, fuzzy: bool = False) -> str:
     if len(candidate_ids) > MAX_CANDIDATES:
         return (f'Many customers match "{phrase}". Please give the full customer name or its code '
                 '(for example C038).')
     names = ', '.join(customers[cid] for cid in candidate_ids)
     example = _code(customers[candidate_ids[0]]) or candidate_ids[0]
+    if fuzzy:
+        options = names if len(candidate_ids) == 1 else f"one of {names}"
+        return (f'No customer is named exactly "{phrase}". Did you mean {options}? '
+                f'Reply with the code, for example {example.upper()}.')
     return (f'More than one customer matches "{phrase}": {names}. Which one? '
             f'Reply with the code, for example {example.upper()}.')

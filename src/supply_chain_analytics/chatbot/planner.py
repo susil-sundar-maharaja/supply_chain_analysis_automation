@@ -612,7 +612,8 @@ class PlanValidator:
             parsed_steps.append(PlanStep(tool=tool_name, args=args))
 
         clarification = plan_dict.get("clarification")
-        if intent == IntentKind.RECOMMEND_CARRIER and customer_token and not parsed_steps:
+        if customer_token and not parsed_steps and (
+                intent == IntentKind.RECOMMEND_CARRIER or _is_shipment_clarify(intent, entities, missing_required)):
             step = _code_built_recommendation(entities, customer_token)
             if step is not None and any(
                 isinstance(v, str) and (len(v) > 100 or sql_patterns.search(v)) for v in step.args.values()
@@ -638,6 +639,19 @@ class PlanValidator:
             clarification=clarification,
         )
         return PlanValidationResult(is_valid=True, validated_plan=validated)
+
+
+# CHAT-FIX-2: fields a shipment question never needs from the user (the plant is asked by code instead).
+_OPTIONAL_SHIPMENT_FIELDS = frozenset({
+    "route", "route.origin", "route.destination", "origin", "destination", "product", "priority", "period",
+})
+
+
+def _is_shipment_clarify(intent: Any, entities: dict[str, Any], missing_required: Any) -> bool:
+    """A model "clarify" for a customer shipment with a weight that only lacks optional fields."""
+    quantity = entities.get("quantity")
+    return (intent == IntentKind.CLARIFY and isinstance(quantity, dict) and quantity.get("value") is not None
+            and set(missing_required or ()) <= _OPTIONAL_SHIPMENT_FIELDS)
 
 
 def _code_built_recommendation(entities: dict[str, Any], customer_token: str) -> PlanStep | None:
