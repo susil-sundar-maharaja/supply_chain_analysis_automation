@@ -2,8 +2,8 @@
 
 SQLite-first, single-user B2B manufacturing analytics. Drop a CSV into `data/inbox/`:
 folder intake → immutable raw archive → bounded ETL/DQ → atomic loading of twelve
-business tables → twenty KPIs → eight Streamlit pages → optional Groq insights
-and saved generation history. Unsafe rows are quarantined with evidence.
+business tables → twenty KPIs → six Streamlit pages, including a supply-chain
+chatbot (offline parser, or a live Groq agent). Unsafe rows are quarantined with evidence.
 
 The [PRD](B2B_Manufacturing_Supply_Chain_Automation_PRD.md), [architecture](ARCHITECTURE.md)
 and [dashboard design](DESIGN.md) define system contracts.
@@ -12,16 +12,17 @@ local application default (baseline `eb9da9d`). Legacy S6 records 100K output
 verification but partial acceptance; full processor replay and unfinished-boundary
 crash/recovery remain open. S6-O1 is closed.
 
-P0-CUTOVER is complete (live cutover advisor PASS; 56 smoke and 12 integration
-tests). CHATBOT-M1 through CHATBOT-M5 are complete (retained advisor PASS across all stages).
-Chatbot status (2026-11-17): P0-CUTOVER, CHATBOT-M1..M5, AGENT-M1..M9 (CHATBOT-M5H + former M6) and AGENT-FIX-P0, P1, P1B, P2A, P2B, P2C, P2D are complete. DASH-M1 (monthly freight spend chart) and QUOTE-M1 (synthetic quotation generator, done before QUOTE-M0 at operator request) are complete (2026-11-17); QUOTE-M0 quotation docs review is complete (2026-11-17). QUOTE-M2 quotation intake (SQLite revision 2) is complete (2026-11-17); QUOTE-M3 (quoted rate in carrier answers) and FINAL-FIX are complete (2026-11-18). No next milestone approved. Normal live Groq dispatch remains disabled. Requirements: PRD §16.2–§16.5. The 15 GiB cutover
-admission policy applies to future cutover operations, not normal startup.
+**Status:** P0-CUTOVER, CHATBOT-M1..M5, AGENT-M1..M9 and AGENT-FIX-P0..P2D,
+DASH-M1 (monthly freight spend chart), QUOTE-M0..M3 (transporter quotations),
+FINAL-FIX, DEMO-M1/M2 (automatic first start and sample data) and CHAT-FIX-1..3
+(reliable carrier answers) are complete. No next milestone is approved. The 15 GiB
+cutover admission policy applies to future cutover operations, not normal startup.
 
 ## Setup and first-time initialization
 
 Use Python 3.12 on Linux or Windows. No PostgreSQL server, service, port,
-database account or password is needed. SQLite is supplied by Python. This candidate has completed the reported P0-PG2
-PostgreSQL retirement; inspect current packaging for the actual dependency set.
+database account or password is needed. SQLite is supplied by Python. PostgreSQL runtime
+paths are retired; `pyproject.toml` lists the dependencies.
 Reproduce the native identity runtime versions before checkpoint-sensitive work.
 
 Linux:
@@ -79,29 +80,18 @@ closed. Keep `.env` private and never commit it.
 
 ## Linux Mint XFCE: one-click dashboard
 
-**Machine-specific record (2026-10-29):** the application/menu icon **Supply Chain
-Analytics** and its Desktop shortcut were installed and verified for this checkout.
-Launcher implementation remains uncommitted; a fresh checkout does not imply
-those local shortcuts are installed. Open the icon (double-click on the Desktop with the
-usual XFCE mouse settings). No terminal, PostgreSQL, database credentials, login
-service or repeated setup is required. The shortcut selects this project's
-`.venv/bin/python` automatically; keep the project and virtual environment at their
-installed locations. On another checkout, the explicit installer is
-`python scripts/launch_dashboard.py --install`; reinstall after moving the project.
-The installer preserves a differing existing shortcut and adds no autostart entry.
+This is optional; the two terminal commands under
+[Start and use the application](#start-and-use-the-application) are enough. A fresh
+checkout installs no shortcut. To add the application menu and Desktop entries, run
+`python scripts/launch_dashboard.py --install` (reinstall after moving the project).
+The shortcut uses this project's `.venv/bin/python`. The installer preserves a
+differing existing shortcut and adds no autostart entry.
 
-**Recorded first-use state on 2026-10-29:** the configured default database was absent; this documentation task did not recheck or open it.
-The first click shows a dialog with the exact configured path. Only for first-time
-use, choose **Create new database** to explicitly run the existing secure initializer.
-Cancel is the default. If data existed previously, cancel and recover the configured
-path or restore a verified backup into new storage. Never create an empty replacement.
-Missing, damaged, insecure or incompatible existing storage is never repaired,
-replaced or migrated by this launcher. Initialization refuses every existing file.
-No application database was initialized during installation or verification; tests
-used exclusively new disposable storage. The local setup also secured the existing
-intake directories to 0700 and `.env` to 0600, and removed group/other write access
-from their three writable ancestor directories. File contents were preserved.
-Normal launcher startup only verifies existing permissions; it never repairs them.
+If the configured database is absent, the first click shows a dialog with its exact
+path. Choose **Create new database** only for first-time use (Cancel is the default).
+If data existed before, cancel and recover that path or restore a verified backup.
+Missing, damaged, insecure or incompatible storage is never repaired, replaced or
+migrated by the launcher, and startup only verifies permissions.
 
 Each click reuses the running managed session and opens its loopback-only browser
 URL. A kernel lock prevents duplicate sessions even with simultaneous clicks; the
@@ -111,8 +101,7 @@ The repository `.gitkeep` marker is ignored rather than treated as business inpu
 The sidebar refreshes recorded run status/counts every five seconds; **Refresh data**
 refreshes charts and tables. Run History and Data Quality retain their existing
 operational evidence. No percentage or estimated completion time is invented.
-Automatic AI generation is disabled in the launcher session; manual generation is
-optional and requires a configured provider key and an explicit user action.
+Automatic AI generation is disabled in the launcher session.
 
 Closing a browser tab leaves folder ingestion running independently. To exit fully,
 use **Stop application** in the sidebar, or right-click the application menu item
@@ -133,10 +122,6 @@ Worker logs in its private `logs/` subdirectory retain existing redaction/rotati
 (four files, 5 MB each). Permissions are owner-only; unbounded child console output
 is discarded. No secrets or raw business payloads enter lifecycle logs.
 
-Verification uses new private disposable storage, never the configured application
-database. Daily desktop lifecycle is locally verified on Linux; the separate S6
-100K/replay/crash-recovery acceptance and Windows/cloud gates remain open.
-
 ## Start and use the application
 
 For manual development startup (the Linux desktop shortcut handles both processes),
@@ -144,9 +129,14 @@ use separate terminals with the project venv:
 
 ```sh
 .venv/bin/python -m supply_chain_analytics.ingestion.folder_watcher
+```
+
+```sh
 .venv/bin/python -m streamlit run src/supply_chain_analytics/dashboard/app.py
 ```
 
+Then open http://localhost:8501. If the package is not installed in the venv,
+prefix each command with `PYTHONPATH=src` (see [terminalcommands.md](terminalcommands.md)).
 On Windows replace `.venv/bin/python` with `.\.venv\Scripts\python.exe`.
 Drop a CSV directly into the configured inbox. Startup scans recover files that
 arrived while offline; bounded queues coordinate intake and processing. One worker
@@ -156,8 +146,9 @@ source ceiling, 128-row internal processing limit, global DQ rules, checkpoint
 hashes, replay identity and restart recovery remain unchanged. Missing or mismatched
 checkpoints and ambiguous AI requests require manual recovery.
 
-Navigate Executive Overview, Manufacturing, Inventory, Delivery & Freight,
-Customer & Product, Data Quality, AI Insights and Run History. Ordinary SQLite pages use a
+Navigate Executive Overview, Delivery & Freight, Customer & Product, Data Quality,
+AI Insights and Run History. Manufacturing and inventory KPIs appear on Executive
+Overview (their separate page files are not in the navigation). Ordinary SQLite pages use a
 validated snapshot per render, bypassing legacy PostgreSQL TTL caches; **Refresh data**
 shows newly committed state. Dashboard reads never ingest the raw CSV or calculate
 independent business formulas.
@@ -199,19 +190,24 @@ monthly files are not replacement snapshots or a correction/upsert interface.
 Keep immutable archives for audit and reviewed recovery. Capacity and query time
 are finite; 3/6/12-month results require actual loaded coverage.
 
-The current dashboard AI Insights page supports both manual M8 insight generation with saved
-history and the conversational analytics backend delivered across CHATBOT-M1 through CHATBOT-M5
-(20-KPI query engine, intent parser, carrier comparisons, KPI diagnosis recipes, and rolling/calendar periods).
-AGENT-M1..AGENT-M9 and AGENT-FIX-P0..P2D delivered the LangGraph runtime agent harness (PRD §16.2–§16.5),
-enforcing per-agent typed contracts, Planner NLU with name tokenization, code PlanValidator/Executor/EvidenceValidator,
-code recipes, and detokenized final rendering under strict per-turn caps.
+### AI Insights chatbot
 
-`AUTOMATIC_AI_GENERATION=false` is the default. Configure a private `GROQ_API_KEY`
-only when generation is wanted. Manual **Generate Insights** and optional automatic
-generation reuse the bounded M8 evidence/validation service and save history in
-SQLite. Refresh does not call Groq. Saved matching successes are reused; ambiguous
-provider outcomes are not automatically replayed. Analytics remain valid when AI
-is unavailable. Groq `openai/gpt-oss-20b` is advisory and cannot alter business data.
+The AI Insights page is a chat interface over the latest analytically ready run.
+`CHATBOT_LIVE_GROQ_ENABLED` selects how questions are answered:
+
+- `true` (the value in `.env.example`): the LangGraph agent harness with Groq
+  `openai/gpt-oss-20b` (PRD §16.2–§16.5). It needs `GROQ_API_KEY`. Names are
+  tokenized before the model; code validates the plan, runs the queries and renders
+  every number, under strict per-turn caps.
+- `false` (the default when unset): the local offline KPI parser; no key or network.
+
+For carrier questions, give the customer and weight; the chatbot asks which plant
+you are sending from and shows quoted rates when a quotation is on file.
+
+The page has no **Generate Insights** button or insight history view.
+`AUTOMATIC_AI_GENERATION=false` is the default; when enabled, automatic generation
+uses bounded KPI evidence and saves its history in SQLite. Ambiguous provider
+outcomes are not replayed. AI is advisory and cannot alter business data.
 
 ### Chatbot audit log
 
@@ -276,7 +272,7 @@ default, explicit ceilings of 100,000 aggregate rows and 1,800 seconds per child
 64-KiB records, no separate OS memory cap) and the >128 mocked-boundary caveat are
 documented in `src/supply_chain_analytics/recovery/README.md`. The current native
 logic digest is
-`9f6b33802211ef2ebc0f20afcaf196d1bf8f0aaf16f6fab29264a13327e14ff1` (changed by schema revision 2, QUOTE-M2). Native checkpoints created before revision 2 are invalidated by this change; to continue past them, reprocess from the immutable raw archives into a fresh revision-2 database.
+`bc0c48112bb5cbbb9c014f6061580474a0c25a864a75615022d7d53512e0cf5f` (Python 3.12 with the pinned runtime; it changes when any hashed source file or library version changes). Native checkpoints created under another digest are refused; to continue past them, reprocess from the immutable raw archives into a fresh database.
 
 **Explicit historical audit limits (isolated P0 compatibility stage).** Use
 `historical_v1.historical_audit_policy(max_source_rows=approved_rows,
@@ -305,13 +301,17 @@ separately reviewed archive replay or data-transfer plan.
 
 ## Verification and limits
 
+Run the offline tests (the excluded file needs the retired `psycopg`):
+
+```sh
+PYTHONPATH=src .venv/bin/python -m pytest --ignore=tests/sqlite_poc/test_restart_parity.py
+```
+
 Small disposable SQLite acceptance covers the full pipeline, all pages/KPIs,
 initialization, restart, duplicates, dashboard refresh, backup/restore and mocked
 AI. PostgreSQL connections and real Groq inference were prohibited for S5-F2.
-See the historical plan for exact S5-F2 commands, counts and outcomes. For
-P0-CUTOVER, 975 tests have been collected but full unified regression remains
-incomplete; final focused evidence is 314 passed. Retired PostgreSQL integration
-and Alembic/smoke commands are not candidate verification targets.
+Retired PostgreSQL integration and Alembic/smoke commands are not verification
+targets.
 
 S5-F2 itself did not verify 100K resources. Later legacy S6 recorded 100K output
 verification and sampled resources; its full processor replay and unfinished-boundary
@@ -394,11 +394,13 @@ Before deleting anything, stop the watcher and verify the isolated database name
 
 ```text
 src/supply_chain_analytics/  application package
-tests/                       SQLite/storage, offline unit/consumer and legacy PostgreSQL tests
-scripts/                     synthetic dataset generator and local desktop launcher
+tests/                       SQLite/storage and offline unit/consumer tests
+scripts/                     shipment and quotation generators, desktop launcher
 data/inbox/                  monitored input
 data/archive/                immutable accepted raw files
 data/rejected/               rejected files and reason sidecars
 data/sample/                 local synthetic dataset and test oracle
+data/quotes/                 quotation inbox, archive, rejected and sample files
+storage/                     local SQLite database and scratch (git-ignored)
 logs/                        local application logs
 ```
