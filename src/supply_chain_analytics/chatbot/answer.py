@@ -17,6 +17,7 @@ import logging
 import re
 from typing import Any, Mapping, Sequence
 
+from supply_chain_analytics.chatbot.plant_choice import ROUTE_TOOLS
 from supply_chain_analytics.chatbot.answer_templates import (
     STATEMENT_CATALOG,
     StatementCode,
@@ -129,15 +130,29 @@ _CARRIER_RULE = """8. Carrier recommendation evidence: emit one CARRIER_RANK_ITE
 """
 
 
+_KEPT_WITH_RANKINGS = frozenset({
+    StatementCode.CARRIER_SINGLE_RATE, StatementCode.CARRIER_STALE_WARNING, StatementCode.CARRIER_VEHICLE_NOTE,
+    StatementCode.CARRIER_ESTIMATED_TOTAL, StatementCode.CARRIER_EXCLUDED_NOTICE, StatementCode.DATA_LIMITATION,
+    StatementCode.TRUNCATED_EVIDENCE,
+})
+
+
 def _complete_carrier_rankings(statements: list[AnswerStatement], store: EvidenceStore) -> list[AnswerStatement]:
     """CHAT-FIX-1 / PRD §16.3: once the model answers with rankings, show every ranking line (cost, speed, OTIF).
 
     Only code-built ranking records are added, in evidence order, before the model's other statements.
     """
     ranking_ids = [r.evidence_id for r in store.records if getattr(r, "evidence_kind", None) == "CARRIER_RANKING"]
-    if not any(s.statement_code == StatementCode.CARRIER_RANK_ITEM for s in statements) or not ranking_ids:
+    if not ranking_ids:
         return statements
-    others = [s for s in statements if s.statement_code != StatementCode.CARRIER_RANK_ITEM]
+    # CHAT-FIX-3: code found rankings, so they are the answer. Seen live: the model answered "no data" or with
+    # KPI lines that name no carrier; only carrier notes and limitations are kept beside the rankings.
+    route_ids = {r.evidence_id for r in store.records if getattr(r, "source_tool", None) in ROUTE_TOOLS}
+    known_ids = {r.evidence_id for r in store.records}
+    others = [s for s in statements if s.statement_code in _KEPT_WITH_RANKINGS or (
+        # Advisor G1: a statement backed only by another step's evidence (a mixed question) is kept.
+        s.statement_code not in (StatementCode.CARRIER_RANK_ITEM, StatementCode.NO_DATA) and s.evidence_ids
+        and all(ev in known_ids and ev not in route_ids for ev in s.evidence_ids))]
     ranks = [AnswerStatement(statement_code=StatementCode.CARRIER_RANK_ITEM, evidence_ids=(ev,)) for ev in ranking_ids]
     return ranks + others
 

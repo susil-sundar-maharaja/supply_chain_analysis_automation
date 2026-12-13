@@ -37,6 +37,7 @@ from supply_chain_analytics.chatbot.gateway import (
 )
 from supply_chain_analytics.chatbot.intent import SessionContext
 from supply_chain_analytics.chatbot.planner import PlanStep, PlannerPlan
+from supply_chain_analytics.chatbot.plant_choice import canonical_city
 from supply_chain_analytics.chatbot.tokenization import TokenCatalog
 # Registry and capability sets live in tool_capabilities; re-exported here for backward compatibility.
 from supply_chain_analytics.chatbot.tool_capabilities import (  # noqa: F401
@@ -105,6 +106,32 @@ class PlanExecutionResult:
     feedback_for_model: str | None = None
     user_fallback_message: str | None = None
     is_no_data: bool = False
+
+
+
+def _quantity_or_none(raw: Any) -> Decimal | None:
+    """A positive finite quantity from a step arg (number, numeric text or {"value": ...}); else None."""
+    value = raw.get("value") if isinstance(raw, dict) else raw
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        quantity = Decimal(str(value))
+    except ArithmeticError:
+        return None
+    return quantity if quantity.is_finite() and quantity > 0 else None
+
+
+def _destination_notice(requested: str | None, aligned: AnalyticsFilters) -> DataLimitation | None:
+    """CHAT-FIX-3: disclose a named destination the customer never receives at (no names, cities only)."""
+    if not requested or not aligned.destination or not aligned.origin:
+        return None
+    if requested.casefold() in (aligned.destination.casefold(), aligned.origin.casefold()):
+        return None  # same destination, or "to their <plant>" read as the origin
+    return DataLimitation(
+        code="DESTINATION_NOT_ON_FILE",
+        description=(f"This customer receives shipments at {aligned.destination} in the data, not {requested}; "
+                     f"showing {aligned.origin} -> {aligned.destination}."),
+    )
 
 
 class PlanExecutor:
@@ -392,7 +419,8 @@ class PlanExecutor:
             filters=AnalyticsFilters(customer_ids=filters.customer_ids), limit=1000)).route_analyses
         origins = {lane.origin.casefold(): lane.origin for lane in lanes}
         destinations = {lane.destination.casefold(): lane.destination for lane in lanes}
-        origin, destination = filters.origin, filters.destination
+        origin = canonical_city(filters.origin) if filters.origin else None
+        destination = canonical_city(filters.destination) if filters.destination else None
         if destination and destination.casefold() not in destinations and destination.casefold() in origins:
             origin, destination = origin or destination, None
         if origin:
@@ -593,12 +621,12 @@ class PlanExecutor:
                 )
 
             elif tool in ("compare_carriers", "recommend_carrier"):
-                priority = args.get("priority", "cost")
-                quantity_val = None
-                if q := args.get("quantity"):
-                    quantity_val = Decimal(str(q.get("value") if isinstance(q, dict) else q))
+                priority = args.get("priority") or "cost"  # CHAT-FIX-3: a null priority means unset
+                quantity_val = _quantity_or_none(args.get("quantity"))  # advisor F7: blank/invalid = unset
                 op = AnalyticsOperationType.RECOMMEND_CARRIER if tool == "recommend_carrier" else AnalyticsOperationType.COMPARE_CARRIERS
+                requested = canonical_city(filters.destination) if filters.destination else None
                 filters = self._align_route(filters)
+                notice = _destination_notice(requested, filters)
                 req = AnalyticsQueryRequest(
                     operation=op,
                     filters=filters,
@@ -614,7 +642,7 @@ class PlanExecutor:
                     args=args,
                     status="NO_DATA" if is_no_data else "SUCCESS",
                     items=res.items,
-                    limitations=res.general_limitations,
+                    limitations=tuple(res.general_limitations) + ((notice,) if notice else ()),
                     raw_payload=res,
                     is_no_data=is_no_data,
                 )

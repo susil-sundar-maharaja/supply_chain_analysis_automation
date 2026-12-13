@@ -21,6 +21,7 @@ import re
 from typing import Any, Callable, Mapping, Sequence
 
 from supply_chain_analytics.ai.models import TokenUsage
+from supply_chain_analytics.chatbot.plant_choice import ROUTE_TOOLS
 from supply_chain_analytics.chatbot.audit import TurnAuditRecord, AuditRecorder
 from supply_chain_analytics.chatbot.contracts import AnalyticsOperationType
 from supply_chain_analytics.chatbot.gateway import (
@@ -561,6 +562,14 @@ class PlanValidator:
                     feedback_for_model=f"Do not include carrier {_echo_token(cr_tok)} which was not mentioned in question.",
                 )
 
+        # CHAT-FIX-3: code owns the carrier recommendation step (PRD §16.3); a model-written one (nested route,
+        # quantity object, null priority) is ignored and rebuilt from the validated entities below.
+        if customer_token and (intent == IntentKind.RECOMMEND_CARRIER
+                               or _is_shipment_clarify(intent, entities, missing_required)):
+            if _code_built_recommendation(entities, customer_token) is not None and not entities.get("carriers"):
+                # Advisor F1: only the model's carrier steps go; its other steps are kept and validated.
+                plan_steps = [s for s in plan_steps if not (isinstance(s, dict) and s.get("tool") in ROUTE_TOOLS)]
+
         # 10. Tool allowlist and step limit (PRD §16.5)
         max_steps = self.settings.chatbot_max_plan_steps
         if len(plan_steps) > max_steps:
@@ -612,7 +621,7 @@ class PlanValidator:
             parsed_steps.append(PlanStep(tool=tool_name, args=args))
 
         clarification = plan_dict.get("clarification")
-        if customer_token and not parsed_steps and (
+        if customer_token and not any(s.tool in ROUTE_TOOLS for s in parsed_steps) and (
                 intent == IntentKind.RECOMMEND_CARRIER or _is_shipment_clarify(intent, entities, missing_required)):
             step = _code_built_recommendation(entities, customer_token)
             if step is not None and any(
@@ -627,7 +636,7 @@ class PlanValidator:
                 )
             if step is not None:
                 # CHAT-FIX-1 / PRD §16.3: only the customer is required; optional fields never block an answer.
-                parsed_steps, missing_required, clarification = [step], [], None
+                parsed_steps, missing_required, clarification = [*parsed_steps, step], [], None
 
         validated = PlannerPlan(
             interpretation=PlannerInterpretation(

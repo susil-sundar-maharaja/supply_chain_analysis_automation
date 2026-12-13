@@ -68,7 +68,7 @@ from supply_chain_analytics.chatbot.customer_mentions import (
     match_reply_to_candidates,
 )
 from supply_chain_analytics.chatbot.periods import resolve_period_specification
-from supply_chain_analytics.chatbot.plant_choice import ROUTE_TOOLS, match_plant_reply, plant_question
+from supply_chain_analytics.chatbot.plant_choice import ROUTE_TOOLS, city_pattern, match_plant_reply, plant_question
 from supply_chain_analytics.chatbot.planner import (
     PLAN_RETRY_FALLBACK,
     PlanStep,
@@ -603,8 +603,8 @@ class ChatbotHarness:
                for s in open_steps):
             return plan, None  # "to their Pune plant": the executor turns that city into the origin
         question = state.get("user_question") or ""
-        named = {p for p in plants if re.search(rf"\bfrom\s+{re.escape(p)}\b", question, re.I)
-                 or (p.casefold() not in destinations and re.search(rf"\b{re.escape(p)}\b", question, re.I))}
+        named = {p for p in plants if re.search(rf"\bfrom\s+{city_pattern(p)}", question, re.I)
+                 or (p.casefold() not in destinations and re.search(city_pattern(p), question, re.I))}
         chosen = plants[0] if len(plants) == 1 else (named.pop() if len(named) == 1 else None)
         if chosen is not None:  # the only plant, or the one plant the question names ("... from Pune")
             steps = tuple(replace(s, args={**s.args, "origin": chosen}) if s in open_steps else s
